@@ -44,7 +44,7 @@ export async function GET() {
   return NextResponse.json(
     {
       authenticated: true,
-      user: { email: session.email, name: session.name },
+      user: { email: session.email, name: session.name, picture: session.picture ?? null },
       googleEnabled,
       accessKeyEnabled,
       allowedEmail,

@@ -175,6 +175,24 @@ export interface VerifiedGoogleIdentity {
   sub: string;
   email: string;
   name: string;
+  picture: string | null;
+}
+
+function sanitizeGoogleAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'lh3.googleusercontent.com' ||
+        parsed.hostname.endsWith('.googleusercontent.com'))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export class UnauthorizedGoogleAccountError extends Error {
@@ -230,6 +248,7 @@ export async function verifyGoogleIdToken(params: {
     email?: string;
     email_verified?: boolean;
     name?: string;
+    picture?: string;
     nonce?: string;
     exp?: number;
     iat?: number;
@@ -262,6 +281,7 @@ export async function verifyGoogleIdToken(params: {
     sub: claims.sub,
     email: claims.email.trim().toLowerCase(),
     name: claims.name?.trim() || 'Abhijit',
+    picture: sanitizeGoogleAvatarUrl(claims.picture),
   };
 }
 

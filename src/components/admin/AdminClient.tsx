@@ -34,7 +34,7 @@ import type {
 
 export interface AdminInitialPayload extends Partial<AdminOverviewData> {
   authenticated: boolean;
-  user?: { email: string; name: string };
+  user?: { email: string; name: string; picture?: string | null };
   googleEnabled?: boolean;
   accessKeyEnabled?: boolean;
   allowedEmail?: string;
@@ -278,7 +278,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   const [authError, setAuthError] = useState<string | null>(
     initial.oauthError ? (OAUTH_ERROR_COPY[initial.oauthError] ?? 'Sign-in failed.') : null,
   );
-  const [busy, setBusy] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [creatingLocation, setCreatingLocation] = useState(false);
+  const [syncingDates, setSyncingDates] = useState(false);
+  const [deletingRecord, setDeletingRecord] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Calendar Upload state
@@ -286,7 +290,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   const [calYear, setCalYear] = useState(() => Number(todayIso.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(todayIso.slice(5, 7)));
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(todayIso);
-  const [dateMode, setDateMode] = useState<'calendar' | 'exif'>('exif');
+  const [dateEditedByAdmin, setDateEditedByAdmin] = useState(false);
   const [dateConfirmed, setDateConfirmed] = useState(false);
 
   // Scanned queue & click-to-pick state
@@ -334,6 +338,28 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
     }
   }, [inspectedAsset]);
 
+  useEffect(() => {
+    const onAuthChanged = (event: Event) => {
+      const custom = event as CustomEvent<{ source?: string }>;
+      if (custom.detail?.source === 'admin') return;
+      void (async () => {
+        try {
+          const res = await fetch('/api/admin/auth', { cache: 'no-store' });
+          if (res.ok) {
+            const next = (await res.json()) as AdminInitialPayload;
+            setState(next);
+          }
+        } catch {
+          // Ignore transient network errors on auth sync
+        }
+      })();
+    };
+    window.addEventListener('admin-auth-changed', onAuthChanged);
+    return () => {
+      window.removeEventListener('admin-auth-changed', onAuthChanged);
+    };
+  }, []);
+
   const clearScannedItems = (items: ScannedPhotoItem[]) => {
     for (const item of items) {
       if (item.previewUrl && typeof URL.revokeObjectURL === 'function') {
@@ -350,7 +376,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       setCalYear(Number(chosenDate.slice(0, 4)));
       setCalMonth(Number(chosenDate.slice(5, 7)));
     }
-    setDateMode(item.dateStatus === 'exif' ? 'exif' : 'calendar');
+    setDateEditedByAdmin(false);
     setDateConfirmed(item.dateStatus !== 'needs-confirmation');
 
     if (item.latitude != null && item.longitude != null && !placeLabel.trim()) {
@@ -382,7 +408,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       setSelectedCalendarDate(asset.calendarDate);
       setCalYear(Number(asset.calendarDate.slice(0, 4)));
       setCalMonth(Number(asset.calendarDate.slice(5, 7)));
-      setDateMode('calendar');
+      setDateEditedByAdmin(true);
       setDateConfirmed(asset.calendarDate !== todayIso);
     }
     if (asset.tripId != null) {
@@ -408,7 +434,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   const handleAccessKeyLogin = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    setBusy(true);
+    setSigningIn(true);
     try {
       const res = await fetch('/api/admin/auth', {
         method: 'POST',
@@ -422,8 +448,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       }
       setAccessKey('');
       await refreshOverview();
+      window.dispatchEvent(new CustomEvent('admin-auth-changed', { detail: { source: 'admin' } }));
     } finally {
-      setBusy(false);
+      setSigningIn(false);
     }
   };
 
@@ -435,6 +462,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       accessKeyEnabled: state.accessKeyEnabled,
       allowedEmail: state.allowedEmail,
     });
+    window.dispatchEvent(new CustomEvent('admin-auth-changed', { detail: { source: 'admin' } }));
   };
 
   const needsDateReview = useMemo(
@@ -452,7 +480,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       return;
     }
 
-    setBusy(true);
+    setUploadingPhotos(true);
     setStatusMessage(null);
     let uploadedCount = 0;
     let lastError: string | null = null;
@@ -465,9 +493,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         form.append('clientOriginalBytes', String(item.file.size));
         form.append(
           'fallbackDate',
-          dateMode === 'calendar' ? selectedCalendarDate : item.autofilledDate,
+          dateEditedByAdmin ? selectedCalendarDate : item.autofilledDate,
         );
-        form.append('dateMode', dateMode);
+        form.append('dateMode', dateEditedByAdmin ? 'calendar' : 'exif');
         if (item.scannedDate) form.append('exifDate', item.scannedDate);
         if (item.capturedAt) form.append('exifCapturedAt', item.capturedAt);
         if (item.latitude != null) form.append('exifLat', String(item.latitude));
@@ -513,12 +541,12 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       }
       await refreshOverview();
     } finally {
-      setBusy(false);
+      setUploadingPhotos(false);
     }
   };
 
   const handleCalendarSync = async () => {
-    setBusy(true);
+    setSyncingDates(true);
     setStatusMessage(null);
     try {
       const res = await fetch('/api/calendar/sync', {
@@ -534,13 +562,13 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       setStatusMessage(data.summary?.notes ?? 'Calendar synced.');
       await refreshOverview();
     } finally {
-      setBusy(false);
+      setSyncingDates(false);
     }
   };
 
   const handleCreateTripLocation = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    setCreatingLocation(true);
     setStatusMessage(null);
     try {
       const res = await fetch('/api/trips', {
@@ -561,7 +589,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       setStatusMessage('Created new Trip Location.');
       await refreshOverview();
     } finally {
-      setBusy(false);
+      setCreatingLocation(false);
     }
   };
 
@@ -569,7 +597,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
     if (!pendingConfirm) return;
     const action = pendingConfirm;
     setPendingConfirm(null);
-    setBusy(true);
+    setDeletingRecord(true);
     setStatusMessage(null);
 
     try {
@@ -610,7 +638,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       }
       await refreshOverview();
     } finally {
-      setBusy(false);
+      setDeletingRecord(false);
     }
   };
 
@@ -741,14 +769,14 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               </div>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={signingIn}
                 className="w-full rounded-xl border px-4 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
                 style={{
                   borderColor: 'var(--accent)',
                   color: 'var(--accent)',
                 }}
               >
-                {busy ? 'Verifying...' : 'Sign in with Access Key'}
+                {signingIn ? 'Verifying...' : 'Sign in with Access Key'}
               </button>
             </form>
           ) : null}
@@ -793,7 +821,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div
-            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
+            className="flex items-center gap-2 text-xs font-semibold"
             style={{ color: 'var(--accent)' }}
           >
             <ShieldCheck className="size-4" aria-hidden="true" />
@@ -809,21 +837,22 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           <button
             type="button"
             onClick={() => void handleCalendarSync()}
-            disabled={busy}
-            className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold"
+            disabled={syncingDates}
+            className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
             style={{
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-contrast)',
             }}
           >
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            Sync Pending Dates
+            {syncingDates ? 'Syncing...' : 'Sync Pending Dates'}
           </button>
           <button
             type="button"
             onClick={() => setPendingConfirm({ type: 'clear-all' })}
             disabled={
-              busy || (state.photoStats?.totalPhotos === 0 && (state.trips?.length ?? 0) === 0)
+              deletingRecord ||
+              (state.photoStats?.totalPhotos === 0 && (state.trips?.length ?? 0) === 0)
             }
             className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
           >
@@ -1022,7 +1051,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                     type="button"
                     onClick={() => {
                       setSelectedCalendarDate(iso);
-                      setDateMode('calendar');
+                      setDateEditedByAdmin(true);
                       setDateConfirmed(iso !== todayIso);
                     }}
                     aria-pressed={isSelected}
@@ -1239,51 +1268,30 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               </div>
             ) : null}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="calendar-target-date" className="block text-xs font-semibold">
-                  Calendar Date
-                </label>
-                <input
-                  id="calendar-target-date"
-                  type="date"
-                  value={selectedCalendarDate}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setSelectedCalendarDate(next);
-                    setDateMode('calendar');
-                    setDateConfirmed(next !== todayIso);
-                    if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
-                      setCalYear(Number(next.slice(0, 4)));
-                      setCalMonth(Number(next.slice(5, 7)));
-                    }
-                  }}
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label htmlFor="date-mode" className="block text-xs font-semibold">
-                  Date Assignment
-                </label>
-                <select
-                  id="date-mode"
-                  value={dateMode}
-                  onChange={(e) => setDateMode(e.target.value === 'exif' ? 'exif' : 'calendar')}
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <option value="exif">Use photo EXIF date (autofill fallback)</option>
-                  <option value="calendar">Pin to selected calendar date</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="calendar-target-date" className="block text-xs font-semibold">
+                Date
+              </label>
+              <input
+                id="calendar-target-date"
+                type="date"
+                value={selectedCalendarDate}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSelectedCalendarDate(next);
+                  setDateEditedByAdmin(true);
+                  setDateConfirmed(next !== todayIso);
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
+                    setCalYear(Number(next.slice(0, 4)));
+                    setCalMonth(Number(next.slice(5, 7)));
+                  }
+                }}
+                className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              />
             </div>
 
             <div>
@@ -1347,14 +1355,17 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
             <button
               type="submit"
-              disabled={busy || scannedItems.length === 0}
-              className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
+              disabled={uploadingPhotos || scannedItems.length === 0}
+              className="inline-flex w-full items-center justify-center gap-2.5 rounded-2xl px-6 py-4 text-base font-bold shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
               style={{
                 backgroundColor: 'var(--accent)',
                 color: 'var(--accent-contrast)',
               }}
             >
-              {busy ? 'Uploading...' : `Upload to ${selectedCalendarDate}`}
+              <UploadCloud className="size-5" aria-hidden="true" />
+              {uploadingPhotos
+                ? 'Uploading...'
+                : `Upload Photo${scannedItems.length > 1 ? 's' : ''} (${selectedCalendarDate})`}
             </button>
           </form>
         </div>
@@ -1641,14 +1652,14 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
           <button
             type="submit"
-            disabled={busy}
-            className="w-full rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors"
+            disabled={creatingLocation}
+            className="w-full rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-50"
             style={{
               borderColor: 'var(--accent)',
               color: 'var(--accent)',
             }}
           >
-            Create Trip Location
+            {creatingLocation ? 'Creating...' : 'Create Trip Location'}
           </button>
         </form>
       </div>

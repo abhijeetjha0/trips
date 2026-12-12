@@ -39,7 +39,7 @@ export default async function AdminPage({
     <AdminClient
       initial={{
         authenticated: true,
-        user: { email: session.email, name: session.name },
+        user: { email: session.email, name: session.name, picture: session.picture ?? null },
         googleEnabled,
         accessKeyEnabled,
         allowedEmail,

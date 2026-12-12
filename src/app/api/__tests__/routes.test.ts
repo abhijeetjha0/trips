@@ -9,6 +9,7 @@ import {
   GET as getAdminAuth,
   POST as postAdminAuth,
 } from '../admin/auth/route';
+import { GET as getAdminSessionRoute } from '../admin/session/route';
 import { GET as getGoogleAuth } from '../admin/auth/google/route';
 import { GET as getGoogleCallback } from '../admin/auth/google/callback/route';
 import { DELETE as deleteLibrary } from '../admin/library/route';
@@ -197,7 +198,13 @@ describe('API route handlers', () => {
     );
     expect(unauthSync.status).toBe(401);
 
+    const unauthSession = await getAdminSessionRoute();
+    expect(((await unauthSession.json()) as { authenticated: boolean }).authenticated).toBe(false);
+
     mockAuthed = true;
+    const authedSession = await getAdminSessionRoute();
+    expect(((await authedSession.json()) as { authenticated: boolean }).authenticated).toBe(true);
+
     const authedGet = await getAdminAuth();
     expect(((await authedGet.json()) as { authenticated: boolean }).authenticated).toBe(true);
 

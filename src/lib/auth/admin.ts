@@ -11,6 +11,7 @@ export interface AdminSession {
   sub: string;
   email: string;
   name: string;
+  picture?: string | null;
   iat: number;
   exp: number;
   jti: string;
@@ -79,6 +80,7 @@ export function createAdminSessionToken(identity: {
   sub: string;
   email: string;
   name?: string;
+  picture?: string | null;
 }): string | null {
   const secret = getAuthSecret();
   if (!secret || !isAllowedAdminEmail(identity.email)) {
@@ -90,6 +92,7 @@ export function createAdminSessionToken(identity: {
     sub: identity.sub,
     email: identity.email.trim().toLowerCase(),
     name: identity.name?.trim() || 'Abhijit',
+    picture: identity.picture ?? null,
     iat: now,
     exp: now + SESSION_TTL_SECONDS,
     jti: crypto.randomBytes(16).toString('hex'),

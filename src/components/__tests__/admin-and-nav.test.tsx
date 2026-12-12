@@ -7,9 +7,10 @@ import { TransitionLink } from '../ui/TransitionLink';
 import { runWithViewTransition } from '../ui/useViewTransition';
 
 const pushMock = vi.fn();
+const refreshMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: pushMock }),
+  useRouter: () => ({ push: pushMock, refresh: refreshMock }),
 }));
 
 vi.mock('exifr', () => ({
@@ -41,7 +42,24 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
     vi.restoreAllMocks();
   });
 
-  it('toggles mobile navigation menu in SiteHeader and handles TransitionLink clicks', () => {
+  it('toggles mobile navigation menu in SiteHeader, renders profile dropdown, and handles TransitionLink clicks', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: {
+              email: 'abhijeetjha0@gmail.com',
+              name: 'Abhijit',
+              picture: 'https://lh3.googleusercontent.com/a/avatar123',
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: false }), { status: 200 }));
+
     const startVT = vi.fn((cb: () => void) => {
       cb();
       return { finished: Promise.resolve() };
@@ -59,6 +77,19 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
         </TransitionLink>
       </div>,
     );
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Account menu' })).toBeInTheDocument(),
+    );
+    expect(screen.getByAltText('Abhijit')).toHaveAttribute(
+      'src',
+      'https://lh3.googleusercontent.com/a/avatar123',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    expect(screen.getByRole('menuitem', { name: 'Admin' })).toHaveAttribute('href', '/admin');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/admin/auth', { method: 'DELETE' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
     expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
@@ -161,12 +192,17 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
     fireEvent.change(screen.getByLabelText('Admin Access Key'), { target: { value: 'good-key' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Access Key' }));
     await waitFor(() => expect(screen.getByText('Trip Library Admin')).toBeInTheDocument());
+    expect(
+      screen.getByText('Signed in as abhijeetjha0@gmail.com').closest('div'),
+    ).not.toHaveClass('uppercase');
 
-    // Ensure no Start Date, End Date, Destination, Region, or Folder wording exists
+    // Ensure no Start Date, End Date, Destination, Region, Date Assignment dropdown, or Folder wording exists
     expect(screen.queryByLabelText(/Start Date/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/End Date/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Destination/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Region/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Date Assignment/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toBeInTheDocument();
     expect(screen.queryByText(/Folder/i)).not.toBeInTheDocument();
 
     // 1) Selecting a photo with unknown EXIF date prompts admin & autofills
@@ -225,9 +261,15 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Deleted spiti.jpg'),
     );
 
-    // Create new Trip Location (location-wise only) & sign out
+    // Create new Trip Location (verify isolated "Creating..." state doesn't affect Upload button)
+    let resolveCreate!: (res: Response) => void;
     fetchMock
-      .mockResolvedValueOnce(new Response(JSON.stringify({ trip: { id: 2 } }), { status: 201 }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          }),
+      )
       .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: false }), { status: 200 }));
 
@@ -238,6 +280,9 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       target: { value: 'High mountain passes' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create Trip Location' }));
+    expect(screen.getByRole('button', { name: 'Creating...' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Uploading...' })).not.toBeInTheDocument();
+    resolveCreate(new Response(JSON.stringify({ trip: { id: 2 } }), { status: 201 }));
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('Created new Trip Location.'),
     );

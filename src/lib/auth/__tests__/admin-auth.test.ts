@@ -159,6 +159,7 @@ describe('Admin auth, Google OIDC, and security helpers', () => {
         email: 'abhijeetjha0@gmail.com',
         email_verified: true,
         name: 'Abhijit',
+        picture: 'https://lh3.googleusercontent.com/a/avatar123',
         nonce: created!.tx.nonce,
         iat: now - 10,
         exp: now + 3600,
@@ -172,6 +173,7 @@ describe('Admin auth, Google OIDC, and security helpers', () => {
       expectedNonce: created!.tx.nonce,
     });
     expect(identity.email).toBe('abhijeetjha0@gmail.com');
+    expect(identity.picture).toBe('https://lh3.googleusercontent.com/a/avatar123');
 
     // Non-owner email must be rejected
     const otherUserJwt = signTestJwt(
