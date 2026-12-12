@@ -1,0 +1,192 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light dark;
+
+  --bg-canvas-light: #faf8f5;
+  --bg-canvas-dark: #0b1116;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #131c24;
+  --bg-elevated-light: #f2ede6;
+  --bg-elevated-dark: #1a2631;
+
+  --text-primary-light: #182026;
+  --text-primary-dark: #eef3f7;
+  --text-muted-light: #52606d;
+  --text-muted-dark: #9fb0bf;
+
+  --border-subtle-light: #e2dbd1;
+  --border-subtle-dark: #253442;
+
+  --accent-light: #0f766e;
+  --accent-dark: #2dd4bf;
+  --accent-contrast-light: #ffffff;
+  --accent-contrast-dark: #042f2e;
+
+  --warm-light: #b45309;
+  --warm-dark: #fbbf24;
+
+  --bg-canvas: var(--bg-canvas-light);
+  --bg-surface: var(--bg-surface-light);
+  --bg-elevated: var(--bg-elevated-light);
+  --text-primary: var(--text-primary-light);
+  --text-muted: var(--text-muted-light);
+  --border-subtle: var(--border-subtle-light);
+  --accent: var(--accent-light);
+  --accent-contrast: var(--accent-contrast-light);
+  --warm: var(--warm-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --bg-elevated: var(--bg-elevated-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-muted: var(--text-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --accent: var(--accent-dark);
+    --accent-contrast: var(--accent-contrast-dark);
+    --warm: var(--warm-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+    --bg-elevated: light-dark(var(--bg-elevated-light), var(--bg-elevated-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-contrast: light-dark(var(--accent-contrast-light), var(--accent-contrast-dark));
+    --warm: light-dark(var(--warm-light), var(--warm-dark));
+  }
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --bg-elevated: var(--bg-elevated-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-muted: var(--text-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --accent: var(--accent-dark);
+    --accent-contrast: var(--accent-contrast-dark);
+    --warm: var(--warm-dark);
+  }
+
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+    --bg-canvas: var(--bg-canvas-light);
+    --bg-surface: var(--bg-surface-light);
+    --bg-elevated: var(--bg-elevated-light);
+    --text-primary: var(--text-primary-light);
+    --text-muted: var(--text-muted-light);
+    --border-subtle: var(--border-subtle-light);
+    --accent: var(--accent-light);
+    --accent-contrast: var(--accent-contrast-light);
+    --warm: var(--warm-light);
+  }
+
+  accent-color: var(--accent);
+  scrollbar-color: var(--border-subtle) var(--bg-canvas);
+}
+
+html {
+  min-block-size: 100dvb;
+  scroll-behavior: smooth;
+}
+
+body {
+  min-block-size: 100dvb;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hero-display {
+  font-size: clamp(1.85rem, 1.2rem + 2.4vw, 3.35rem);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+
+.section-heading {
+  font-size: clamp(1.35rem, 1.05rem + 1.1vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.trip-card-shell {
+  container: trip-card / inline-size;
+}
+
+@container trip-card (inline-size > 460px) {
+  .trip-card-inner {
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    align-items: stretch;
+  }
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.125rem;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    box-shadow 240ms ease;
+}
+
+.surface-card:hover {
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .interactive-lift:hover {
+    transform: translateY(-2px);
+  }
+}
+
+/* View Transitions API smooth morphing and cross-fade */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+dialog.journey-dialog {
+  margin: auto;
+  max-inline-size: min(92dvw, 56rem);
+  max-block-size: 90dvb;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 0;
+  overflow: auto;
+}
+
+dialog.journey-dialog::backdrop {
+  background-color: rgb(9 13 22 / 72%);
+  backdrop-filter: blur(6px);
+}

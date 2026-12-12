@@ -1,0 +1,68 @@
+{
+  "skills": {
+    "accessibility-report": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "4e760db76bfcc0403d951e6d5338799f1584199afbf00bb7ea66ada1e5fbfae5",
+      "skillPath": "skills/accessibility-report/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "agentic-code-review": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "e7baff33a048cedbcfb02c5ed7eddc3d9a98d2e16c6165cbf9529151b39cc3e4",
+      "skillPath": "skills/agentic-code-review/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "browser-automation-test": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "4d6484f45ddb38e0f7c821bcd143f046f0de4a26ec0309328cc05f58f3098023",
+      "skillPath": "skills/browser-automation-test/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "duplicate-code-resolver": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "63f45d1c5715221129577e4e33d8239878ddf02e28a5fb761a0f979f3dd8b3b1",
+      "skillPath": "skills/duplicate-code-resolver/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "feature-implementation-planner": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "d8e857267bcae5822b67e002cd5f2cf245c61c9ba27aba316b88eb5f524d9c9d",
+      "skillPath": "skills/feature-implementation-planner/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "frontend-project-builder": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "6afb352b00b40178b2c2f8c480438d63bd83d627ad814140a932a822ff9959a7",
+      "skillPath": "skills/frontend-project-builder/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "modular-agents-generator": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "9b389d012561d036cd4ee9b33eefab3db2fb7b05c7a592c7dfc1902699b9187f",
+      "skillPath": "skills/modular-agents-generator/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "multi-agent-skill": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "c6e9693c01b6a91c15e1b39795754bb80b7a8bf75b9946451541648262471539",
+      "skillPath": "skills/multi-agent-skill/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    },
+    "test-case-and-coverage-enhancer": {
+      "commit": "b637b0e1f4fa3895231029b0212fdaf7f028497a",
+      "computedHash": "503c3e4e4b560acd17f8a137fac9b6111c336feffbab1b92a095af47942e809f",
+      "skillPath": "skills/test-case-and-coverage-enhancer/SKILL.md",
+      "source": "abhijeetjha0/ai",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

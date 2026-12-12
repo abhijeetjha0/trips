@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js & TypeScript
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# Testing & coverage
+coverage/
+browser-reports/
+
+# Local uploads & runtime artifacts
+public/uploads/
+.data/
+
+# Environment
+.env
+.env*.local
+
+# Vercel
+.vercel
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
