@@ -105,3 +105,25 @@ export interface SyncRunSummary {
   notes: string | null;
   ranAt: string;
 }
+
+export interface StorageQuotaBucket {
+  provider: string;
+  usedBytes: number;
+  limitBytes: number;
+}
+
+export interface AdminOverviewData {
+  trips: TripRecord[];
+  moments: MomentRecord[];
+  media: MediaAssetRecord[];
+  syncRuns: SyncRunSummary[];
+  places: PlaceRecord[];
+  photoStats: {
+    totalPhotos: number;
+    totalPhotoBytes: number;
+  };
+  storageQuota: {
+    db: StorageQuotaBucket;
+    media: StorageQuotaBucket;
+  };
+}

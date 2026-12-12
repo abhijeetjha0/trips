@@ -114,7 +114,7 @@ export function GenericCalendar({ initialData }: { initialData: CalendarMonthRes
           </h2>
           <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-muted)' }}>
             {calendar.totalMoments} moment{calendar.totalMoments === 1 ? '' : 's'} ·{' '}
-            {calendar.totalPhotos} compressed photo{calendar.totalPhotos === 1 ? '' : 's'} ·{' '}
+            {calendar.totalPhotos} photo{calendar.totalPhotos === 1 ? '' : 's'} ·{' '}
             {calendar.activePlaces.length} place{calendar.activePlaces.length === 1 ? '' : 's'}
           </p>
         </div>
@@ -339,7 +339,7 @@ export function GenericCalendar({ initialData }: { initialData: CalendarMonthRes
               <p className="mt-1 max-w-xs text-xs" style={{ color: 'var(--text-muted)' }}>
                 {activeBuckets.length > 0
                   ? 'Tap any numbered calendar day to view photos, stories, and places captured on that date.'
-                  : 'Switch months above or upload new photos in Studio to auto-sync dates from EXIF metadata.'}
+                  : 'Switch months above or add photos from the Admin panel to populate the calendar.'}
               </p>
               {activeBuckets.length > 0 ? (
                 <div className="mt-4 flex flex-wrap justify-center gap-1.5">

@@ -1,6 +1,7 @@
 import { createTripRecord, listPublishedTrips } from '@/db/repository';
 import { jsonError, jsonOk } from '@/lib/api/responses';
-import { isStudioAuthenticated } from '@/lib/auth/studio';
+import { isAdminAuthenticated } from '@/lib/auth/admin';
+import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
 
 export async function GET() {
   const trips = await listPublishedTrips();
@@ -8,8 +9,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await isStudioAuthenticated())) {
-    return jsonError('Studio authentication required.', 401);
+  if (!isTrustedMutationRequest(request)) {
+    return forbiddenCrossOriginResponse();
+  }
+  if (!(await isAdminAuthenticated())) {
+    return jsonError('Admin authentication required.', 401);
   }
 
   const body = (await request.json().catch(() => null)) as {
@@ -26,6 +30,17 @@ export async function POST(request: Request) {
     return jsonError('title, destination, startDate, and endDate are required.', 400);
   }
 
+  const startDate = body.startDate.slice(0, 10);
+  const endDate = body.endDate.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return jsonError('Dates must use YYYY-MM-DD format.', 400);
+  }
+
+  const accentColor =
+    body.accentColor && /^#[0-9a-f]{6}$/i.test(body.accentColor)
+      ? body.accentColor
+      : '#0f766e';
+
   const slugBase = body.title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -34,17 +49,16 @@ export async function POST(request: Request) {
 
   const trip = await createTripRecord({
     slug,
-    title: body.title.trim(),
-    summary: body.summary?.trim() || `${body.destination} journey`,
-    destination: body.destination.trim(),
-    region: body.region?.trim() || 'Journey',
-    startDate: body.startDate.slice(0, 10),
-    endDate: body.endDate.slice(0, 10),
-    coverAvifUrl: '/seed/spiti.avif',
-    coverWebpUrl: '/seed/spiti.webp',
-    coverBlurDataUrl:
-      'data:image/webp;base64,UklGRkIAAABXRUJQVlA4IDYAAADwAQCdASoQAAoAAUAmJYgCdLoAA3AA/v58Z/3/f2L+f+T/9f8J8f///4AAA=',
-    accentColor: body.accentColor || '#0f766e',
+    title: body.title.trim().slice(0, 120),
+    summary: (body.summary?.trim() || `${body.destination} journey`).slice(0, 500),
+    destination: body.destination.trim().slice(0, 120),
+    region: (body.region?.trim() || 'Journey').slice(0, 60),
+    startDate,
+    endDate,
+    coverAvifUrl: '',
+    coverWebpUrl: '',
+    coverBlurDataUrl: '',
+    accentColor,
   });
 
   return jsonOk({ trip }, false, 201);

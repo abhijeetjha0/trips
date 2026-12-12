@@ -1,17 +1,11 @@
 'use client';
 
-import { ArrowLeft, Camera, HardDriveDownload, MapPin, X } from 'lucide-react';
+import { ArrowLeft, MapPin, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DatePill, PlaceBadge } from '@/components/ui/Badges';
 import { OptimizedPicture } from '@/components/ui/OptimizedPicture';
 import { TransitionLink } from '@/components/ui/TransitionLink';
 import type { MediaAssetRecord, TripDetail } from '@/types/trips';
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 export function TripDetailClient({ trip }: { trip: TripDetail }) {
   const [activeMedia, setActiveMedia] = useState<MediaAssetRecord | null>(null);
@@ -27,11 +21,6 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
     }
   }, [activeMedia]);
 
-  const totalOriginal = trip.media.reduce((s, m) => s + m.originalBytes, 0);
-  const totalCompressed = trip.media.reduce((s, m) => s + m.compressedBytes, 0);
-  const savedPct =
-    totalOriginal > 0 ? Math.max(0, Math.round(((totalOriginal - totalCompressed) / totalOriginal) * 100)) : 0;
-
   return (
     <div className="space-y-8">
       <div>
@@ -41,7 +30,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
           style={{ color: 'var(--accent)' }}
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
-          Back to All Journeys &amp; Calendar
+          Back to Trip Folders &amp; Calendar
         </TransitionLink>
       </div>
 
@@ -55,6 +44,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               width={trip.coverWidth}
               height={trip.coverHeight}
               alt={`${trip.title} — ${trip.destination}`}
+              accentColor={trip.accentColor}
               priority
             />
           </div>
@@ -104,10 +94,10 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               </div>
               <div>
                 <dt className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                  AVIF Saved
+                  Photos
                 </dt>
                 <dd className="text-lg font-bold" style={{ color: 'var(--accent)' }}>
-                  {savedPct}%
+                  {trip.photosCount ?? trip.media.length}
                 </dd>
               </div>
             </dl>
@@ -146,69 +136,63 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
           <h2 id="moments-timeline-heading" className="section-heading font-bold">
             Calendar-Ordered Moments
           </h2>
-          {trip.media.length > 0 ? (
-            <span
-              className="inline-flex items-center gap-1.5 text-xs font-medium"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <HardDriveDownload className="size-3.5" aria-hidden="true" />
-              {formatBytes(totalOriginal)} raw → {formatBytes(totalCompressed)} AVIF
-            </span>
-          ) : null}
         </div>
 
-        <ol className="space-y-4">
-          {trip.moments.map((moment) => (
-            <li key={moment.id} className="surface-card p-4 sm:p-6">
-              <div className="grid gap-5 md:grid-cols-[1.2fr_1fr]">
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <DatePill startDate={moment.calendarDate} />
-                    <PlaceBadge label={moment.placeLabel} />
+        {trip.moments.length === 0 ? (
+          <div
+            className="surface-card p-6 text-center text-sm"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            No moments added to this trip folder yet.
+          </div>
+        ) : (
+          <ol className="space-y-4">
+            {trip.moments.map((moment) => (
+              <li key={moment.id} className="surface-card p-4 sm:p-6">
+                <div className="grid gap-5 md:grid-cols-[1.2fr_1fr]">
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <DatePill startDate={moment.calendarDate} />
+                      <PlaceBadge label={moment.placeLabel} />
+                    </div>
+                    <h3 className="text-lg font-bold">{moment.title}</h3>
+                    <p className="text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      {moment.story}
+                    </p>
                   </div>
-                  <h3 className="text-lg font-bold">{moment.title}</h3>
-                  <p className="text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    {moment.story}
-                  </p>
-                </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-1">
-                  {moment.media.map((asset) => (
-                    <button
-                      key={asset.id}
-                      type="button"
-                      onClick={() => setActiveMedia(asset)}
-                      className="group relative overflow-hidden rounded-xl border text-left"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div className="aspect-[3/2]">
-                        <OptimizedPicture
-                          avifUrl={asset.avifThumbUrl}
-                          webpUrl={asset.webpThumbUrl}
-                          blurDataUrl={asset.blurDataUrl}
-                          width={asset.width}
-                          height={asset.height}
-                          alt={`${moment.title} — ${asset.originalFilename}`}
-                        />
-                      </div>
-                      <span
-                        className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
-                        style={{ backgroundColor: 'rgb(9 13 22 / 75%)' }}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-1">
+                    {moment.media.map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        onClick={() => setActiveMedia(asset)}
+                        className="group relative overflow-hidden rounded-xl border text-left"
+                        style={{ borderColor: 'var(--border-subtle)' }}
                       >
-                        <Camera className="size-3" aria-hidden="true" />
-                        {formatBytes(asset.compressedBytes)}
-                      </span>
-                    </button>
-                  ))}
+                        <div className="aspect-[3/2]">
+                          <OptimizedPicture
+                            avifUrl={asset.avifThumbUrl}
+                            webpUrl={asset.webpThumbUrl}
+                            blurDataUrl={asset.blurDataUrl}
+                            width={asset.width}
+                            height={asset.height}
+                            alt={`${moment.title} — ${asset.originalFilename}`}
+                          />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
-        </ol>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
       <dialog
         ref={dialogRef}
+        {...({ closedby: 'any' } as Record<string, string>)}
         className="journey-dialog"
         aria-label={activeMedia?.originalFilename ?? 'Photo preview'}
         onClose={() => setActiveMedia(null)}
@@ -224,9 +208,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               <div>
                 <p className="text-sm font-semibold">{activeMedia.originalFilename}</p>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {activeMedia.calendarDate ?? 'Unknown date'} ·{' '}
-                  {formatBytes(activeMedia.originalBytes)} →{' '}
-                  {formatBytes(activeMedia.compressedBytes)}
+                  {activeMedia.calendarDate ?? 'Unknown date'}
                   {activeMedia.cameraModel ? ` · ${activeMedia.cameraModel}` : ''}
                 </p>
               </div>

@@ -1,21 +1,34 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { neon } from '@neondatabase/serverless';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
 import { ensurePostgresSchema } from './bootstrap';
 import { getDb, hasDatabaseConfigured } from './index';
-import { readLocalStore, writeLocalStore, type LocalStoreData } from './local-store';
+import {
+  createInitialLocalStore,
+  readLocalStore,
+  writeLocalStore,
+  type LocalStoreData,
+} from './local-store';
 import { hasUpstashRedisConfigured, readRedisStore, writeRedisStore } from './redis-store';
 import { calendarSyncRuns, mediaAssets, moments, places, trips } from './schema';
 import { CACHE_TAGS, invalidateJourneyCaches, withJourneyCache } from '@/lib/cache';
 import { makeCoordKey, reverseGeocodeCoordinates } from '@/lib/calendar/geocode';
+import { deleteStoredMediaVariants, measureMediaStorageBytes } from '@/lib/media/storage';
 import type {
+  AdminOverviewData,
   CalendarDayBucket,
   CalendarMonthResponse,
   MediaAssetRecord,
   MomentRecord,
   PlaceRecord,
+  StorageQuotaBucket,
   SyncRunSummary,
   TripDetail,
   TripRecord,
 } from '@/types/trips';
+
+const NEON_FREE_LIMIT_BYTES = 512 * 1024 * 1024; // 512 MB Neon free tier
+const UPSTASH_FREE_LIMIT_BYTES = 256 * 1024 * 1024; // 256 MB Upstash free tier
+const LOCAL_STORE_LIMIT_BYTES = 1024 * 1024 * 1024; // 1 GB local quota reference
 
 function serializeDate(value: Date | string | null | undefined): string | null {
   if (!value) return null;
@@ -190,6 +203,39 @@ export const listPublishedTrips = withJourneyCache(
   [CACHE_TAGS.trips],
 );
 
+async function listLibraryFoldersUncached(): Promise<TripDetail[]> {
+  const all = await fetchAllEntities();
+  const published = all.trips
+    .filter((t) => t.isPublished)
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
+
+  return published.map((trip) => {
+    const tripMomentsRaw = all.moments
+      .filter((m) => m.tripId === trip.id)
+      .sort((a, b) => a.calendarDate.localeCompare(b.calendarDate) || a.sortOrder - b.sortOrder);
+    const tripMedia = all.media.filter((a) => a.tripId === trip.id);
+    const hydratedMoments = hydrateMoments(tripMomentsRaw, tripMedia, all.places);
+    const placeIds = new Set(tripMomentsRaw.map((m) => m.placeId).filter(Boolean));
+    const tripPlaces = all.places.filter((p) => placeIds.has(p.id));
+
+    return {
+      ...trip,
+      momentsCount: hydratedMoments.length,
+      placesCount: tripPlaces.length,
+      photosCount: tripMedia.length,
+      moments: hydratedMoments,
+      places: tripPlaces,
+      media: tripMedia,
+    };
+  });
+}
+
+export const listLibraryFolders = withJourneyCache(
+  listLibraryFoldersUncached,
+  ['library-folders'],
+  [CACHE_TAGS.trips, CACHE_TAGS.calendar, CACHE_TAGS.media],
+);
+
 async function getTripBySlugUncached(slug: string): Promise<TripDetail | null> {
   const all = await fetchAllEntities();
   const trip = all.trips.find((t) => t.slug === slug);
@@ -321,36 +367,67 @@ export const listPlaces = withJourneyCache(
   [CACHE_TAGS.places],
 );
 
-export async function getStudioOverview(): Promise<{
-  trips: TripRecord[];
-  media: MediaAssetRecord[];
-  syncRuns: SyncRunSummary[];
-  places: PlaceRecord[];
-  compressionStats: {
-    totalAssets: number;
-    totalOriginalBytes: number;
-    totalCompressedBytes: number;
-    savedPercent: number;
+async function measureDbStorageQuota(serializedFallbackBytes: number): Promise<StorageQuotaBucket> {
+  if (hasDatabaseConfigured()) {
+    try {
+      const sql = neon(process.env.DATABASE_URL!);
+      const rows = (await sql`SELECT pg_database_size(current_database())::bigint AS db_bytes`) as Array<{
+        db_bytes: string | number;
+      }>;
+      const usedBytes = Number(rows[0]?.db_bytes ?? serializedFallbackBytes);
+      return {
+        provider: 'neon-postgres',
+        usedBytes: Number.isFinite(usedBytes) ? usedBytes : serializedFallbackBytes,
+        limitBytes: NEON_FREE_LIMIT_BYTES,
+      };
+    } catch {
+      return {
+        provider: 'neon-postgres',
+        usedBytes: serializedFallbackBytes,
+        limitBytes: NEON_FREE_LIMIT_BYTES,
+      };
+    }
+  }
+
+  if (hasUpstashRedisConfigured()) {
+    return {
+      provider: 'upstash-redis',
+      usedBytes: serializedFallbackBytes,
+      limitBytes: UPSTASH_FREE_LIMIT_BYTES,
+    };
+  }
+
+  return {
+    provider: 'local-store',
+    usedBytes: serializedFallbackBytes,
+    limitBytes: LOCAL_STORE_LIMIT_BYTES,
   };
-}> {
+}
+
+export async function getAdminOverview(): Promise<AdminOverviewData> {
   const all = await fetchAllEntities();
-  const totalOriginalBytes = all.media.reduce((sum, a) => sum + a.originalBytes, 0);
-  const totalCompressedBytes = all.media.reduce((sum, a) => sum + a.compressedBytes, 0);
-  const savedPercent =
-    totalOriginalBytes > 0
-      ? Math.max(0, Math.round(((totalOriginalBytes - totalCompressedBytes) / totalOriginalBytes) * 100))
-      : 0;
+  const totalPhotoBytes = all.media.reduce((sum, a) => sum + a.compressedBytes, 0);
+  const hydratedMoments = hydrateMoments(all.moments, all.media, all.places);
+  const serializedStoreBytes = Buffer.byteLength(JSON.stringify(all), 'utf8');
+
+  const [dbQuota, mediaQuota] = await Promise.all([
+    measureDbStorageQuota(serializedStoreBytes),
+    measureMediaStorageBytes(totalPhotoBytes),
+  ]);
 
   return {
     trips: all.trips.sort((a, b) => b.startDate.localeCompare(a.startDate)),
+    moments: hydratedMoments.sort((a, b) => b.calendarDate.localeCompare(a.calendarDate)),
     media: all.media.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     syncRuns: all.syncRuns.sort((a, b) => b.ranAt.localeCompare(a.ranAt)),
     places: all.places.sort((a, b) => b.visitCount - a.visitCount),
-    compressionStats: {
-      totalAssets: all.media.length,
-      totalOriginalBytes,
-      totalCompressedBytes,
-      savedPercent,
+    photoStats: {
+      totalPhotos: all.media.length,
+      totalPhotoBytes,
+    },
+    storageQuota: {
+      db: dbQuota,
+      media: mediaQuota,
     },
   };
 }
@@ -487,6 +564,7 @@ export async function syncPendingMediaToCalendar(options?: {
   overridePlaceLabel?: string;
   overrideStory?: string;
   overrideTripId?: number | null;
+  overrideDate?: string | null;
 }): Promise<SyncRunSummary> {
   const all = await fetchAllEntities();
   const pendingAssets = all.media.filter((asset) => {
@@ -507,7 +585,9 @@ export async function syncPendingMediaToCalendar(options?: {
       if (!target) continue;
 
       const dateStr =
-        target.calendarDate ?? new Date(target.capturedAt ?? Date.now()).toISOString().slice(0, 10);
+        options?.overrideDate?.slice(0, 10) ||
+        target.calendarDate ||
+        new Date(target.capturedAt ?? Date.now()).toISOString().slice(0, 10);
       target.calendarDate = dateStr;
 
       let place: PlaceRecord | null = null;
@@ -570,9 +650,9 @@ export async function syncPendingMediaToCalendar(options?: {
             id: store.nextIds.trips++,
             slug,
             title: `Field Notes · ${monthLabel}`,
-            summary: 'Auto-grouped calendar moments synced from photo EXIF dates and location tags.',
+            summary: 'Calendar-grouped travel moments and photo memories.',
             destination: place ? `${place.city}, ${place.country}` : 'Various Places',
-            region: 'Calendar Sync',
+            region: 'Calendar',
             startDate: dateStr,
             endDate: dateStr,
             coverAvifUrl: target.avifUrl,
@@ -588,6 +668,13 @@ export async function syncPendingMediaToCalendar(options?: {
       } else {
         if (dateStr < resolvedTrip.startDate) resolvedTrip.startDate = dateStr;
         if (dateStr > resolvedTrip.endDate) resolvedTrip.endDate = dateStr;
+        if (!resolvedTrip.coverAvifUrl) {
+          resolvedTrip.coverAvifUrl = target.avifUrl;
+          resolvedTrip.coverWebpUrl = target.webpUrl;
+          resolvedTrip.coverBlurDataUrl = target.blurDataUrl;
+          resolvedTrip.coverWidth = target.width;
+          resolvedTrip.coverHeight = target.height;
+        }
       }
 
       const placeLabel = place
@@ -613,7 +700,7 @@ export async function syncPendingMediaToCalendar(options?: {
               : `Captured on ${dateStr}`,
           story:
             options?.overrideStory?.trim() ||
-            `Synced automatically from ${target.originalFilename}${target.cameraModel ? ` (${target.cameraModel})` : ''}.`,
+            `Captured on ${dateStr}${place ? ` at ${place.name}` : ''}.`,
           calendarDate: dateStr,
           capturedAt: target.capturedAt,
           placeLabel,
@@ -637,7 +724,7 @@ export async function syncPendingMediaToCalendar(options?: {
       status: 'success',
       notes:
         pendingAssets.length > 0
-          ? `Indexed ${pendingAssets.length} photo(s) into calendar moments.`
+          ? `Added ${pendingAssets.length} photo(s) to calendar moments.`
           : 'All photos already synced to calendar dates.',
       ranAt: new Date().toISOString(),
     };
@@ -652,7 +739,9 @@ export async function syncPendingMediaToCalendar(options?: {
 
   for (const pending of pendingAssets) {
     const dateStr =
-      pending.calendarDate ?? new Date(pending.capturedAt ?? Date.now()).toISOString().slice(0, 10);
+      options?.overrideDate?.slice(0, 10) ||
+      pending.calendarDate ||
+      new Date(pending.capturedAt ?? Date.now()).toISOString().slice(0, 10);
 
     let placeId: number | null = null;
     let placeDisplay: { name: string; city: string; country: string } | null = null;
@@ -729,9 +818,9 @@ export async function syncPendingMediaToCalendar(options?: {
           .values({
             slug,
             title: `Field Notes · ${monthLabel}`,
-            summary: 'Auto-grouped calendar moments synced from photo EXIF dates and location tags.',
+            summary: 'Calendar-grouped travel moments and photo memories.',
             destination: placeDisplay ? `${placeDisplay.city}, ${placeDisplay.country}` : 'Various Places',
-            region: 'Calendar Sync',
+            region: 'Calendar',
             startDate: dateStr,
             endDate: dateStr,
             coverAvifUrl: pending.avifUrl,
@@ -745,15 +834,28 @@ export async function syncPendingMediaToCalendar(options?: {
           .returning();
         targetTrip = insertedTrip;
       }
-    } else if (dateStr < targetTrip.startDate || dateStr > targetTrip.endDate) {
-      await db
-        .update(trips)
-        .set({
-          startDate: dateStr < targetTrip.startDate ? dateStr : targetTrip.startDate,
-          endDate: dateStr > targetTrip.endDate ? dateStr : targetTrip.endDate,
-          updatedAt: new Date(),
-        })
-        .where(eq(trips.id, targetTrip.id));
+    } else {
+      const needsDateUpdate = dateStr < targetTrip.startDate || dateStr > targetTrip.endDate;
+      const needsCoverUpdate = !targetTrip.coverAvifUrl;
+      if (needsDateUpdate || needsCoverUpdate) {
+        await db
+          .update(trips)
+          .set({
+            startDate: dateStr < targetTrip.startDate ? dateStr : targetTrip.startDate,
+            endDate: dateStr > targetTrip.endDate ? dateStr : targetTrip.endDate,
+            ...(needsCoverUpdate
+              ? {
+                  coverAvifUrl: pending.avifUrl,
+                  coverWebpUrl: pending.webpUrl,
+                  coverBlurDataUrl: pending.blurDataUrl,
+                  coverWidth: pending.width,
+                  coverHeight: pending.height,
+                }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(trips.id, targetTrip.id));
+      }
     }
 
     const existingMoments = await db
@@ -781,7 +883,7 @@ export async function syncPendingMediaToCalendar(options?: {
               : `Captured on ${dateStr}`,
           story:
             options?.overrideStory?.trim() ||
-            `Synced automatically from ${pending.originalFilename}${pending.cameraModel ? ` (${pending.cameraModel})` : ''}.`,
+            `Captured on ${dateStr}${placeDisplay ? ` at ${placeDisplay.name}` : ''}.`,
           calendarDate: dateStr,
           capturedAt: pending.capturedAt ? new Date(pending.capturedAt) : null,
           placeLabel,
@@ -813,7 +915,7 @@ export async function syncPendingMediaToCalendar(options?: {
       status: 'success',
       notes:
         pendingAssets.length > 0
-          ? `Indexed ${pendingAssets.length} photo(s) into calendar moments.`
+          ? `Added ${pendingAssets.length} photo(s) to calendar moments.`
           : 'All photos already synced to calendar dates.',
     })
     .returning();
@@ -828,4 +930,173 @@ export async function syncPendingMediaToCalendar(options?: {
     notes: run.notes,
     ranAt: serializeDate(run.ranAt) ?? new Date().toISOString(),
   };
+}
+
+export async function deleteMediaAssetById(assetId: number): Promise<boolean> {
+  if (!hasDatabaseConfigured()) {
+    const store = await readKvStore();
+    const asset = store.mediaAssets.find((a) => a.id === assetId);
+    if (!asset) return false;
+
+    await deleteStoredMediaVariants([
+      asset.avifUrl,
+      asset.webpUrl,
+      asset.avifThumbUrl,
+      asset.webpThumbUrl,
+    ]);
+
+    store.mediaAssets = store.mediaAssets.filter((a) => a.id !== assetId);
+
+    if (asset.momentId != null) {
+      const remainingInMoment = store.mediaAssets.some((a) => a.momentId === asset.momentId);
+      if (!remainingInMoment) {
+        store.moments = store.moments.filter((m) => m.id !== asset.momentId);
+      }
+    }
+
+    if (asset.tripId != null) {
+      const trip = store.trips.find((t) => t.id === asset.tripId);
+      if (trip && trip.coverAvifUrl === asset.avifUrl) {
+        const replacement = store.mediaAssets.find((a) => a.tripId === trip.id);
+        trip.coverAvifUrl = replacement?.avifUrl ?? '';
+        trip.coverWebpUrl = replacement?.webpUrl ?? '';
+        trip.coverBlurDataUrl = replacement?.blurDataUrl ?? '';
+        trip.coverWidth = replacement?.width ?? 1200;
+        trip.coverHeight = replacement?.height ?? 800;
+      }
+    }
+
+    await writeKvStore(store);
+    invalidateJourneyCaches();
+    return true;
+  }
+
+  await ensurePostgresSchema();
+  const db = getDb();
+  const [asset] = await db.select().from(mediaAssets).where(eq(mediaAssets.id, assetId)).limit(1);
+  if (!asset) return false;
+
+  await deleteStoredMediaVariants([
+    asset.avifUrl,
+    asset.webpUrl,
+    asset.avifThumbUrl,
+    asset.webpThumbUrl,
+  ]);
+
+  await db.delete(mediaAssets).where(eq(mediaAssets.id, assetId));
+
+  if (asset.momentId != null) {
+    const siblings = await db
+      .select({ id: mediaAssets.id })
+      .from(mediaAssets)
+      .where(eq(mediaAssets.momentId, asset.momentId))
+      .limit(1);
+    if (siblings.length === 0) {
+      await db.delete(moments).where(eq(moments.id, asset.momentId));
+    }
+  }
+
+  if (asset.tripId != null) {
+    const [trip] = await db.select().from(trips).where(eq(trips.id, asset.tripId)).limit(1);
+    if (trip && trip.coverAvifUrl === asset.avifUrl) {
+      const [replacement] = await db
+        .select()
+        .from(mediaAssets)
+        .where(eq(mediaAssets.tripId, trip.id))
+        .limit(1);
+      await db
+        .update(trips)
+        .set({
+          coverAvifUrl: replacement?.avifUrl ?? '',
+          coverWebpUrl: replacement?.webpUrl ?? '',
+          coverBlurDataUrl: replacement?.blurDataUrl ?? '',
+          coverWidth: replacement?.width ?? 1200,
+          coverHeight: replacement?.height ?? 800,
+          updatedAt: new Date(),
+        })
+        .where(eq(trips.id, trip.id));
+    }
+  }
+
+  invalidateJourneyCaches();
+  return true;
+}
+
+export async function deleteTripById(tripId: number): Promise<boolean> {
+  if (!hasDatabaseConfigured()) {
+    const store = await readKvStore();
+    const exists = store.trips.some((t) => t.id === tripId);
+    if (!exists) return false;
+
+    const tripAssets = store.mediaAssets.filter((a) => a.tripId === tripId);
+    await deleteStoredMediaVariants(
+      tripAssets.flatMap((a) => [a.avifUrl, a.webpUrl, a.avifThumbUrl, a.webpThumbUrl]),
+    );
+
+    store.mediaAssets = store.mediaAssets.filter((a) => a.tripId !== tripId);
+    store.moments = store.moments.filter((m) => m.tripId !== tripId);
+    store.trips = store.trips.filter((t) => t.id !== tripId);
+
+    await writeKvStore(store);
+    invalidateJourneyCaches();
+    return true;
+  }
+
+  await ensurePostgresSchema();
+  const db = getDb();
+  const [trip] = await db.select().from(trips).where(eq(trips.id, tripId)).limit(1);
+  if (!trip) return false;
+
+  const tripAssets = await db.select().from(mediaAssets).where(eq(mediaAssets.tripId, tripId));
+  await deleteStoredMediaVariants(
+    tripAssets.flatMap((a) => [a.avifUrl, a.webpUrl, a.avifThumbUrl, a.webpThumbUrl]),
+  );
+
+  if (tripAssets.length > 0) {
+    await db.delete(mediaAssets).where(
+      inArray(
+        mediaAssets.id,
+        tripAssets.map((a) => a.id),
+      ),
+    );
+  }
+  await db.delete(moments).where(eq(moments.tripId, tripId));
+  await db.delete(trips).where(eq(trips.id, tripId));
+
+  invalidateJourneyCaches();
+  return true;
+}
+
+export async function clearAllLibraryData(): Promise<{ deletedPhotos: number; deletedTrips: number }> {
+  if (!hasDatabaseConfigured()) {
+    const store = await readKvStore();
+    const deletedPhotos = store.mediaAssets.length;
+    const deletedTrips = store.trips.length;
+
+    await deleteStoredMediaVariants(
+      store.mediaAssets.flatMap((a) => [a.avifUrl, a.webpUrl, a.avifThumbUrl, a.webpThumbUrl]),
+    );
+
+    await writeKvStore(createInitialLocalStore());
+    invalidateJourneyCaches();
+    return { deletedPhotos, deletedTrips };
+  }
+
+  await ensurePostgresSchema();
+  const db = getDb();
+  const allAssets = await db.select().from(mediaAssets);
+  const allTrips = await db.select({ id: trips.id }).from(trips);
+
+  await deleteStoredMediaVariants(
+    allAssets.flatMap((a) => [a.avifUrl, a.webpUrl, a.avifThumbUrl, a.webpThumbUrl]),
+  );
+
+  await db.delete(mediaAssets);
+  await db.delete(moments);
+  await db.delete(trips);
+  await db.delete(places);
+  await db.delete(calendarSyncRuns);
+
+  invalidateJourneyCaches();
+  return { deletedPhotos: allAssets.length, deletedTrips: allTrips.length };
 }

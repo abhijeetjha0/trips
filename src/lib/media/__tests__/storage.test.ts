@@ -1,23 +1,33 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { storeCompressedMediaVariants } from '../storage';
+import {
+  deleteStoredMediaVariants,
+  measureMediaStorageBytes,
+  storeCompressedMediaVariants,
+} from '../storage';
 
-const { putMock } = vi.hoisted(() => ({
+const { putMock, delMock, listMock } = vi.hoisted(() => ({
   putMock: vi.fn(),
+  delMock: vi.fn(),
+  listMock: vi.fn(),
 }));
 
 vi.mock('@vercel/blob', () => ({
   put: (...args: unknown[]) => putMock(...args),
+  del: (...args: unknown[]) => delMock(...args),
+  list: (...args: unknown[]) => listMock(...args),
 }));
 
-describe('storeCompressedMediaVariants', () => {
-  afterEach(async () => {
+describe('media storage helpers', () => {
+  afterEach(() => {
     delete process.env.BLOB_READ_WRITE_TOKEN;
     putMock.mockReset();
+    delMock.mockReset();
+    listMock.mockReset();
   });
 
-  it('stores variants locally when BLOB_READ_WRITE_TOKEN is unset', async () => {
+  it('stores, measures, and deletes local files safely when BLOB_READ_WRITE_TOKEN is unset', async () => {
     delete process.env.BLOB_READ_WRITE_TOKEN;
     const result = await storeCompressedMediaVariants({
       filename: 'Test Photo!.jpg',
@@ -29,20 +39,37 @@ describe('storeCompressedMediaVariants', () => {
 
     expect(result.provider).toBe('local');
     expect(result.avifUrl.startsWith('/uploads/')).toBe(true);
-    expect(result.webpUrl.endsWith('.webp')).toBe(true);
 
-    // Clean up generated local test files
-    const urls = [result.avifUrl, result.webpUrl, result.avifThumbUrl, result.webpThumbUrl];
-    await Promise.all(
-      urls.map((u) => fs.rm(path.join(process.cwd(), 'public', u), { force: true })),
-    );
+    const quota = await measureMediaStorageBytes(0);
+    expect(quota.provider).toBe('local-uploads');
+    expect(quota.usedBytes).toBeGreaterThan(0);
+
+    // Path traversal outside /uploads must be ignored safely
+    await deleteStoredMediaVariants([
+      '/uploads/../../package.json',
+      result.avifUrl,
+      result.webpUrl,
+      result.avifThumbUrl,
+      result.webpThumbUrl,
+    ]);
+
+    const existsAfter = await fs
+      .access(path.join(process.cwd(), 'public', result.avifUrl))
+      .then(() => true)
+      .catch(() => false);
+    expect(existsAfter).toBe(false);
   });
 
-  it('uploads immutable variants to Vercel Blob when token is configured', async () => {
+  it('uploads, measures, and deletes variants in Vercel Blob when token is configured', async () => {
     process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test';
     putMock.mockImplementation(async (pathname: string) => ({
-      url: `https://blob.vercel-storage.com/${pathname}`,
+      url: `https://abc.public.blob.vercel-storage.com/${pathname}`,
     }));
+    listMock.mockResolvedValueOnce({
+      blobs: [{ size: 120_000 }, { size: 80_000 }],
+      hasMore: false,
+    });
+    delMock.mockResolvedValue(undefined);
 
     const result = await storeCompressedMediaVariants({
       filename: 'spiti.jpg',
@@ -54,6 +81,12 @@ describe('storeCompressedMediaVariants', () => {
 
     expect(result.provider).toBe('vercel-blob');
     expect(putMock).toHaveBeenCalledTimes(4);
-    expect(result.avifUrl).toContain('https://blob.vercel-storage.com/trips/');
+
+    const quota = await measureMediaStorageBytes(0);
+    expect(quota.provider).toBe('vercel-blob');
+    expect(quota.usedBytes).toBe(200_000);
+
+    await deleteStoredMediaVariants([result.avifUrl, result.webpUrl]);
+    expect(delMock).toHaveBeenCalledWith([result.avifUrl, result.webpUrl]);
   });
 });

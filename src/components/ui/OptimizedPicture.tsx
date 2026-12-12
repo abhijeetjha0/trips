@@ -10,6 +10,7 @@ interface OptimizedPictureProps {
   priority?: boolean;
   className?: string;
   style?: CSSProperties;
+  accentColor?: string;
 }
 
 export function OptimizedPicture({
@@ -22,13 +23,33 @@ export function OptimizedPicture({
   priority = false,
   className = '',
   style,
+  accentColor = '#0f766e',
 }: OptimizedPictureProps) {
+  if (!avifUrl && !webpUrl) {
+    return (
+      <div
+        role="img"
+        aria-label={alt}
+        className={`flex h-full w-full items-center justify-center ${className}`}
+        style={{
+          aspectRatio: `${width} / ${height}`,
+          background: `linear-gradient(135deg, ${accentColor}33, var(--bg-elevated))`,
+          ...style,
+        }}
+      >
+        <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+          No cover photo yet
+        </span>
+      </div>
+    );
+  }
+
   return (
     <picture className="block h-full w-full">
-      <source srcSet={avifUrl} type="image/avif" />
-      <source srcSet={webpUrl} type="image/webp" />
+      {avifUrl ? <source srcSet={avifUrl} type="image/avif" /> : null}
+      {webpUrl ? <source srcSet={webpUrl} type="image/webp" /> : null}
       <img
-        src={webpUrl}
+        src={webpUrl || avifUrl}
         alt={alt}
         width={width}
         height={height}

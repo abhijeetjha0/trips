@@ -1,13 +1,5 @@
 import { neon } from '@neondatabase/serverless';
-import { getDb, hasDatabaseConfigured } from './index';
-import { calendarSyncRuns, mediaAssets, moments, places, trips } from './schema';
-import {
-  INITIAL_SYNC_RUN,
-  SEED_MOMENTS,
-  SEED_PLACES,
-  SEED_TRIPS,
-  buildSeedMediaAsset,
-} from './seed-data';
+import { hasDatabaseConfigured } from './index';
 
 let bootstrapPromise: Promise<void> | null = null;
 
@@ -108,65 +100,6 @@ async function runSchemaBootstrap(): Promise<void> {
       ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
-
-  const db = getDb();
-  const existing = await db.select({ id: trips.id }).from(trips).limit(1);
-  if (existing.length > 0) return;
-
-  const insertedPlaces = await db
-    .insert(places)
-    .values(SEED_PLACES)
-    .onConflictDoNothing()
-    .returning();
-  const allPlaces = insertedPlaces.length > 0 ? insertedPlaces : await db.select().from(places);
-  const placeByCoord = new Map(allPlaces.map((p) => [p.coordKey, p]));
-
-  const insertedTrips = await db
-    .insert(trips)
-    .values(SEED_TRIPS)
-    .onConflictDoNothing()
-    .returning();
-  const allTrips = insertedTrips.length > 0 ? insertedTrips : await db.select().from(trips);
-  const tripBySlug = new Map(allTrips.map((t) => [t.slug, t]));
-
-  for (const m of SEED_MOMENTS) {
-    const trip = tripBySlug.get(m.tripSlug);
-    const place = placeByCoord.get(m.placeCoordKey);
-    const [moment] = await db
-      .insert(moments)
-      .values({
-        tripId: trip?.id ?? null,
-        placeId: place?.id ?? null,
-        title: m.title,
-        story: m.story,
-        calendarDate: m.calendarDate,
-        capturedAt: new Date(m.capturedAt),
-        placeLabel: m.placeLabel,
-        highlight: m.highlight,
-        sortOrder: m.sortOrder,
-      })
-      .returning();
-
-    const assetSeed = buildSeedMediaAsset(
-      m.photoStem,
-      m.capturedAt,
-      m.calendarDate,
-      place?.latitude ?? null,
-      place?.longitude ?? null,
-    );
-
-    await db.insert(mediaAssets).values({
-      ...assetSeed,
-      tripId: trip?.id ?? null,
-      momentId: moment.id,
-      capturedAt: assetSeed.capturedAt ? new Date(assetSeed.capturedAt) : null,
-    });
-  }
-
-  await db.insert(calendarSyncRuns).values({
-    ...INITIAL_SYNC_RUN,
-    ranAt: new Date(INITIAL_SYNC_RUN.ranAt),
-  });
 }
 
 export async function ensurePostgresSchema(): Promise<void> {

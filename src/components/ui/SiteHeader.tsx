@@ -1,6 +1,6 @@
 'use client';
 
-import { Compass, Menu, Upload, X } from 'lucide-react';
+import { Compass, Lock, Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ThemeToggle } from './ThemeToggle';
@@ -36,7 +36,7 @@ export function SiteHeader() {
 
         <nav aria-label="Primary navigation" className="hidden items-center gap-5 text-sm md:flex">
           <TransitionLink href="/" className="font-medium hover:underline">
-            Journeys
+            Folders
           </TransitionLink>
           <Link href="/#calendar" className="font-medium hover:underline">
             Calendar
@@ -45,15 +45,15 @@ export function SiteHeader() {
             Places
           </Link>
           <TransitionLink
-            href="/studio"
+            href="/admin"
             className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-surface)',
             }}
           >
-            <Upload className="size-3.5" aria-hidden="true" />
-            Studio &amp; Sync
+            <Lock className="size-3.5" aria-hidden="true" />
+            Admin
           </TransitionLink>
         </nav>
 
@@ -93,7 +93,7 @@ export function SiteHeader() {
               onClick={() => setMobileOpen(false)}
               className="rounded-lg px-2 py-2 font-medium"
             >
-              Journeys
+              Trip Folders
             </TransitionLink>
             <Link
               href="/#calendar"
@@ -110,13 +110,13 @@ export function SiteHeader() {
               Places Visited
             </Link>
             <TransitionLink
-              href="/studio"
+              href="/admin"
               onClick={() => setMobileOpen(false)}
               className="inline-flex items-center gap-2 rounded-lg px-2 py-2 font-semibold"
               style={{ color: 'var(--accent)' }}
             >
-              <Upload className="size-4" aria-hidden="true" />
-              Studio &amp; Photo Sync
+              <Lock className="size-4" aria-hidden="true" />
+              Admin Panel
             </TransitionLink>
           </div>
         </nav>

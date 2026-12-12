@@ -5,7 +5,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: "Abhijit's Trip Journeys — Calendar Moments & Places",
   description:
-    'Calendar-wise travel moments, places, and compressed visual stories synced from photo metadata.',
+    'Calendar-wise travel moments, places, and folder-organized photo journals.',
 };
 
 export const viewport: Viewport = {
@@ -40,8 +40,7 @@ export default function RootLayout({
           style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
         >
           <p>
-            Abhijit&apos;s Trip Journeys · Calendar-indexed moments &amp; places · Pre-compressed
-            AVIF/WebP delivery
+            Abhijit&apos;s Trip Journeys · Calendar-indexed moments, places &amp; trip folders
           </p>
         </footer>
       </body>

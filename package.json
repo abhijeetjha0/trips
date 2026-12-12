@@ -2,13 +2,12 @@
   "name": "trips",
   "version": "0.1.0",
   "private": true,
-  "description": "Abhijit's Trip Journeys — calendar-wise moments, places, EXIF sync, and compressed media showcase",
+  "description": "Abhijit's Trip Journeys — calendar-wise moments, places, and photo library",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "next dev --turbopack",
-    "prebuild": "node scripts/generate-seed-images.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint . && tsc --noEmit",
@@ -18,8 +17,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "db:push": "drizzle-kit push",
-    "db:generate": "drizzle-kit generate",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

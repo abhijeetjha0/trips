@@ -1,10 +1,14 @@
 import { syncPendingMediaToCalendar } from '@/db/repository';
 import { jsonError, jsonOk } from '@/lib/api/responses';
-import { isStudioAuthenticated } from '@/lib/auth/studio';
+import { isAdminAuthenticated } from '@/lib/auth/admin';
+import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
 
 export async function POST(request: Request) {
-  if (!(await isStudioAuthenticated())) {
-    return jsonError('Studio authentication required.', 401);
+  if (!isTrustedMutationRequest(request)) {
+    return forbiddenCrossOriginResponse();
+  }
+  if (!(await isAdminAuthenticated())) {
+    return jsonError('Admin authentication required.', 401);
   }
 
   const body = (await request.json().catch(() => ({}))) as {

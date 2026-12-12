@@ -9,7 +9,7 @@ describe('Upstash Redis REST store', () => {
     vi.restoreAllMocks();
   });
 
-  it('detects configuration and seeds initial state when key is empty', async () => {
+  it('detects configuration and initializes an empty store when key is empty', async () => {
     expect(hasUpstashRedisConfigured()).toBe(false);
 
     process.env.UPSTASH_REDIS_REST_URL = 'https://mock.upstash.io';
@@ -22,7 +22,7 @@ describe('Upstash Redis REST store', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ result: 'OK' }), { status: 200 }));
 
     const data = await readRedisStore();
-    expect(data.trips.length).toBeGreaterThanOrEqual(4);
+    expect(data.trips).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

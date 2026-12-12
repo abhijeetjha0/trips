@@ -1,15 +1,26 @@
 import { createMediaAssetRecord, syncPendingMediaToCalendar } from '@/db/repository';
 import { jsonError, jsonOk } from '@/lib/api/responses';
-import { isStudioAuthenticated } from '@/lib/auth/studio';
-import { compressTripPhoto } from '@/lib/media/compress';
+import { isAdminAuthenticated } from '@/lib/auth/admin';
+import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
+import { compressTripPhoto, isSupportedImageMagicBytes } from '@/lib/media/compress';
 import { extractPhotoExif, parseFallbackDate } from '@/lib/media/exif';
 import { storeCompressedMediaVariants } from '@/lib/media/storage';
 
-const MAX_UPLOAD_BYTES = 4_200_000; // Safe margin beneath Vercel Hobby 4.5MB serverless payload limit
+const MAX_UPLOAD_BYTES = 4_200_000; // Safe margin beneath Vercel Hobby 4.5MB payload limit
+
+function parseFiniteCoord(raw: string | undefined, min: number, max: number): number | null {
+  if (!raw) return null;
+  const val = Number(raw);
+  if (!Number.isFinite(val) || val < min || val > max) return null;
+  return Number(val.toFixed(6));
+}
 
 export async function POST(request: Request) {
-  if (!(await isStudioAuthenticated())) {
-    return jsonError('Studio authentication required.', 401);
+  if (!isTrustedMutationRequest(request)) {
+    return forbiddenCrossOriginResponse();
+  }
+  if (!(await isAdminAuthenticated())) {
+    return jsonError('Admin authentication required.', 401);
   }
 
   const formData = await request.formData().catch(() => null);
@@ -22,26 +33,46 @@ export async function POST(request: Request) {
     return jsonError('Photo file field is required.', 400);
   }
   const filename = 'name' in file && typeof file.name === 'string' ? file.name : 'photo.jpg';
-  if (file.type && !file.type.startsWith('image/')) {
-    return jsonError('Only image files are supported.', 400);
+  if (
+    file.type &&
+    (!file.type.startsWith('image/') || file.type === 'image/svg+xml')
+  ) {
+    return jsonError('Only raster image files (JPEG, PNG, WebP, AVIF, HEIC) are supported.', 400);
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    return jsonError('Image exceeds 4.2 MB upload limit. Please allow client pre-compression.', 413);
+    return jsonError('Image exceeds 4.2 MB upload limit.', 413);
+  }
+
+  const inputBuffer = Buffer.from(await file.arrayBuffer());
+  if (!isSupportedImageMagicBytes(inputBuffer)) {
+    return jsonError('Unsupported or unsafe image format.', 400);
   }
 
   const rawClientBytes = Number(formData.get('clientOriginalBytes') ?? file.size);
   const fallbackDate = formData.get('fallbackDate')?.toString() ?? null;
+  const dateMode = formData.get('dateMode')?.toString() === 'calendar' ? 'calendar' : 'exif';
   const placeLabel = formData.get('placeLabel')?.toString() ?? undefined;
   const story = formData.get('story')?.toString() ?? undefined;
   const tripIdRaw = formData.get('tripId')?.toString();
   const tripId = tripIdRaw && /^\d+$/.test(tripIdRaw) ? Number(tripIdRaw) : null;
   const autoSync = formData.get('autoSync')?.toString() !== 'false';
 
-  const inputBuffer = Buffer.from(await file.arrayBuffer());
-  const exif = await extractPhotoExif(inputBuffer, fallbackDate);
-  const resolvedDates = exif.calendarDate
-    ? { capturedAt: exif.capturedAt, calendarDate: exif.calendarDate }
-    : parseFallbackDate(fallbackDate);
+  const clientExifDate = formData.get('exifDate')?.toString() ?? null;
+  const clientExifLat = parseFiniteCoord(formData.get('exifLat')?.toString(), -90, 90);
+  const clientExifLng = parseFiniteCoord(formData.get('exifLng')?.toString(), -180, 180);
+  const clientCamera = formData.get('exifCamera')?.toString().trim() || null;
+
+  const serverExif = await extractPhotoExif(inputBuffer, fallbackDate);
+
+  const chosenDateInput =
+    dateMode === 'calendar' && fallbackDate && /^\d{4}-\d{2}-\d{2}/.test(fallbackDate)
+      ? fallbackDate
+      : (serverExif.calendarDate ?? clientExifDate ?? fallbackDate);
+
+  const resolvedDates = parseFallbackDate(chosenDateInput);
+  const resolvedLat = serverExif.latitude ?? clientExifLat;
+  const resolvedLng = serverExif.longitude ?? clientExifLng;
+  const resolvedCamera = serverExif.cameraModel ?? clientCamera;
 
   const compressed = await compressTripPhoto(inputBuffer);
   const stored = await storeCompressedMediaVariants({
@@ -70,11 +101,14 @@ export async function POST(request: Request) {
     height: compressed.height,
     originalBytes: effectiveOriginalBytes,
     compressedBytes: compressed.compressedBytes,
-    capturedAt: resolvedDates.capturedAt,
+    capturedAt:
+      dateMode === 'exif' && serverExif.capturedAt
+        ? serverExif.capturedAt
+        : resolvedDates.capturedAt,
     calendarDate: resolvedDates.calendarDate,
-    exifLat: exif.latitude,
-    exifLng: exif.longitude,
-    cameraModel: exif.cameraModel,
+    exifLat: resolvedLat,
+    exifLng: resolvedLng,
+    cameraModel: resolvedCamera,
     syncStatus: 'pending',
   });
 
@@ -84,28 +118,15 @@ export async function POST(request: Request) {
         overridePlaceLabel: placeLabel,
         overrideStory: story,
         overrideTripId: tripId,
+        overrideDate: resolvedDates.calendarDate,
       })
     : null;
 
   return jsonOk(
     {
       asset,
-      compression: {
-        originalBytes: effectiveOriginalBytes,
-        compressedBytes: compressed.compressedBytes,
-        savingsPercent:
-          effectiveOriginalBytes > 0
-            ? Math.max(
-                0,
-                Math.round(
-                  ((effectiveOriginalBytes - compressed.compressedBytes) / effectiveOriginalBytes) *
-                    100,
-                ),
-              )
-            : 0,
-        provider: stored.provider,
-      },
-      exif,
+      photoBytes: compressed.compressedBytes,
+      provider: stored.provider,
       syncSummary,
     },
     false,

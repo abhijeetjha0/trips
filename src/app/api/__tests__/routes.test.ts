@@ -3,32 +3,49 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetMemoryLocalStore } from '@/db/local-store';
+import { resetRateLimiterForTests } from '@/lib/auth/security';
+import {
+  DELETE as deleteAdminAuth,
+  GET as getAdminAuth,
+  POST as postAdminAuth,
+} from '../admin/auth/route';
+import { GET as getGoogleAuth } from '../admin/auth/google/route';
+import { GET as getGoogleCallback } from '../admin/auth/google/callback/route';
+import { DELETE as deleteLibrary } from '../admin/library/route';
+import { DELETE as deleteMedia } from '../admin/media/[id]/route';
+import { DELETE as deleteTrip } from '../admin/trips/[id]/route';
 import { GET as getCalendar } from '../calendar/events/route';
 import { POST as postCalendarSync } from '../calendar/sync/route';
 import { GET as getHealth } from '../health/route';
 import { POST as postMediaUpload } from '../media/upload/route';
-import {
-  DELETE as deleteStudioAuth,
-  GET as getStudioAuth,
-  POST as postStudioAuth,
-} from '../studio/auth/route';
 import { GET as getTrips, POST as postTrip } from '../trips/route';
 import { GET as getTripDetail } from '../trips/[slug]/route';
 
-let mockCookieAuthed = false;
+let mockAuthed = false;
 
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) =>
-      name === 'trips_studio_session' && mockCookieAuthed ? { value: 'mocked' } : undefined,
+      name.includes('admin_session') && mockAuthed ? { value: 'mocked' } : undefined,
   }),
 }));
 
-vi.mock('@/lib/auth/studio', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/auth/studio')>();
+vi.mock('@/lib/auth/admin', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/admin')>();
   return {
     ...actual,
-    isStudioAuthenticated: async () => mockCookieAuthed,
+    isAdminAuthenticated: async () => mockAuthed,
+    getAdminSession: async () =>
+      mockAuthed
+        ? {
+            sub: 'sub-1',
+            email: 'abhijeetjha0@gmail.com',
+            name: 'Abhijit',
+            iat: 1000,
+            exp: 9999999999,
+            jti: 'jti-1',
+          }
+        : null,
   };
 });
 
@@ -36,8 +53,12 @@ describe('API route handlers', () => {
   beforeEach(() => {
     delete process.env.DATABASE_URL;
     delete process.env.BLOB_READ_WRITE_TOKEN;
-    mockCookieAuthed = false;
+    delete process.env.ADMIN_ACCESS_KEY;
+    delete process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_SECRET;
+    mockAuthed = false;
     resetMemoryLocalStore();
+    resetRateLimiterForTests();
   });
 
   it('returns health status', async () => {
@@ -66,9 +87,18 @@ describe('API route handlers', () => {
     expect(ok.headers.get('Cache-Control')).toContain('s-maxage=300');
   });
 
-  it('protects POST /api/trips and serves trip detail by slug', async () => {
+  it('protects POST /api/trips, rejects cross-site mutations, and serves trip detail by slug', async () => {
     const listRes = await getTrips();
     expect(listRes.status).toBe(200);
+
+    const crossOrigin = await postTrip(
+      new Request('http://localhost/api/trips', {
+        method: 'POST',
+        headers: { 'sec-fetch-site': 'cross-site' },
+        body: JSON.stringify({ title: 'Test' }),
+      }),
+    );
+    expect(crossOrigin.status).toBe(403);
 
     const unauthPost = await postTrip(
       new Request('http://localhost/api/trips', {
@@ -78,7 +108,7 @@ describe('API route handlers', () => {
     );
     expect(unauthPost.status).toBe(401);
 
-    mockCookieAuthed = true;
+    mockAuthed = true;
     const badPost = await postTrip(
       new Request('http://localhost/api/trips', {
         method: 'POST',
@@ -99,10 +129,11 @@ describe('API route handlers', () => {
       }),
     );
     expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as { trip: { id: number; slug: string } };
 
     const detail = await getTripDetail(
-      new Request('http://localhost/api/trips/spiti-high-altitude-loop'),
-      { params: Promise.resolve({ slug: 'spiti-high-altitude-loop' }) },
+      new Request(`http://localhost/api/trips/${createdBody.trip.slug}`),
+      { params: Promise.resolve({ slug: createdBody.trip.slug }) },
     );
     expect(detail.status).toBe(200);
 
@@ -112,33 +143,64 @@ describe('API route handlers', () => {
     expect(missing.status).toBe(404);
   });
 
-  it('handles studio auth GET, POST, DELETE and calendar sync', async () => {
-    const unauthGet = await getStudioAuth();
+  it('handles admin auth GET, POST access key, Google OAuth redirects, DELETE logout, and sync', async () => {
+    const unauthGet = await getAdminAuth();
     expect(((await unauthGet.json()) as { authenticated: boolean }).authenticated).toBe(false);
 
-    const bad = await postStudioAuth(
-      new Request('http://localhost/api/studio/auth', {
+    // Disabled access key returns 403
+    const disabledPost = await postAdminAuth(
+      new Request('http://localhost/api/admin/auth', {
         method: 'POST',
-        body: JSON.stringify({ passcode: 'wrong' }),
+        body: JSON.stringify({ accessKey: 'anything' }),
+      }),
+    );
+    expect(disabledPost.status).toBe(403);
+
+    // Enabled access key validates timing-safely
+    process.env.ADMIN_ACCESS_KEY = 'super-secure-local-admin-key-2026';
+    const bad = await postAdminAuth(
+      new Request('http://localhost/api/admin/auth', {
+        method: 'POST',
+        body: JSON.stringify({ accessKey: 'wrong-key' }),
       }),
     );
     expect(bad.status).toBe(401);
 
-    const good = await postStudioAuth(
-      new Request('http://localhost/api/studio/auth', {
+    const good = await postAdminAuth(
+      new Request('http://localhost/api/admin/auth', {
         method: 'POST',
-        body: JSON.stringify({ passcode: 'abhijit-trips-dev' }),
+        body: JSON.stringify({ accessKey: 'super-secure-local-admin-key-2026' }),
       }),
     );
     expect(good.status).toBe(200);
+
+    // Google OAuth unconfigured redirect
+    const oauthInitUnconfigured = await getGoogleAuth(
+      new Request('http://localhost/api/admin/auth/google'),
+    );
+    expect(oauthInitUnconfigured.status).toBe(302);
+    expect(oauthInitUnconfigured.headers.get('location')).toContain('error=oauth_not_configured');
+
+    // Google OAuth configured redirect + invalid callback state rejection
+    process.env.GOOGLE_CLIENT_ID = 'gid-1';
+    process.env.GOOGLE_CLIENT_SECRET = 'gsec-1';
+    const oauthInit = await getGoogleAuth(new Request('http://localhost/api/admin/auth/google'));
+    expect(oauthInit.status).toBe(302);
+    expect(oauthInit.headers.get('location')).toContain('accounts.google.com');
+
+    const badCb = await getGoogleCallback(
+      new Request('http://localhost/api/admin/auth/google/callback?code=abc&state=bad'),
+    );
+    expect(badCb.status).toBe(302);
+    expect(badCb.headers.get('location')).toContain('error=oauth_state_invalid');
 
     const unauthSync = await postCalendarSync(
       new Request('http://localhost/api/calendar/sync', { method: 'POST', body: '{}' }),
     );
     expect(unauthSync.status).toBe(401);
 
-    mockCookieAuthed = true;
-    const authedGet = await getStudioAuth();
+    mockAuthed = true;
+    const authedGet = await getAdminAuth();
     expect(((await authedGet.json()) as { authenticated: boolean }).authenticated).toBe(true);
 
     const okSync = await postCalendarSync(
@@ -146,15 +208,20 @@ describe('API route handlers', () => {
     );
     expect(okSync.status).toBe(200);
 
-    const out = await deleteStudioAuth();
+    const out = await deleteAdminAuth(
+      new Request('http://localhost/api/admin/auth', { method: 'DELETE' }),
+    );
     expect(out.status).toBe(200);
+    expect(out.headers.get('Clear-Site-Data')).toContain('cookies');
   });
 
-  it('validates and compresses multipart uploads on POST /api/media/upload', async () => {
-    const unauth = await postMediaUpload(new Request('http://localhost/api/media/upload', { method: 'POST' }));
+  it('validates, shrinks under 500KB, uploads, and deletes media & library records', async () => {
+    const unauth = await postMediaUpload(
+      new Request('http://localhost/api/media/upload', { method: 'POST' }),
+    );
     expect(unauth.status).toBe(401);
 
-    mockCookieAuthed = true;
+    mockAuthed = true;
     const nonMultipart = await postMediaUpload(
       new Request('http://localhost/api/media/upload', { method: 'POST', body: 'text' }),
     );
@@ -171,20 +238,25 @@ describe('API route handlers', () => {
         get: (key: string) => entries[key] ?? null,
       }) as unknown as FormData;
 
-    const badType = await postMediaUpload({
+    const svgPayload = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    const svgReject = await postMediaUpload({
+      headers: new Headers(),
+      url: 'http://localhost/api/media/upload',
       formData: async () =>
         makeForm({
           file: {
-            name: 'notes.txt',
-            type: 'text/plain',
-            size: 5,
-            arrayBuffer: async () => new ArrayBuffer(5),
+            name: 'xss.svg',
+            type: 'image/svg+xml',
+            size: svgPayload.byteLength,
+            arrayBuffer: async () => svgPayload.buffer,
           },
         }),
     } as unknown as Request);
-    expect(badType.status).toBe(400);
+    expect(svgReject.status).toBe(400);
 
     const tooBig = await postMediaUpload({
+      headers: new Headers(),
+      url: 'http://localhost/api/media/upload',
       formData: async () =>
         makeForm({
           file: {
@@ -198,6 +270,8 @@ describe('API route handlers', () => {
     expect(tooBig.status).toBe(413);
 
     const uploaded = await postMediaUpload({
+      headers: new Headers(),
+      url: 'http://localhost/api/media/upload',
       formData: async () =>
         makeForm({
           file: {
@@ -208,26 +282,53 @@ describe('API route handlers', () => {
               pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength),
           },
           fallbackDate: '2026-10-13',
+          dateMode: 'calendar',
           placeLabel: 'Pin Valley',
           story: 'High altitude valley',
         }),
     } as unknown as Request);
     expect(uploaded.status).toBe(201);
     const body = (await uploaded.json()) as {
-      asset: { avifUrl: string; webpUrl: string; avifThumbUrl: string; webpThumbUrl: string };
-      compression: { compressedBytes: number; originalBytes: number };
+      asset: { id: number; tripId: number; avifUrl: string };
+      photoBytes: number;
     };
-    expect(body.compression.compressedBytes).toBeLessThan(body.compression.originalBytes);
+    expect(body.photoBytes).toBeLessThanOrEqual(490_000);
 
-    // Clean up local uploaded files
-    const urls = [
-      body.asset.avifUrl,
-      body.asset.webpUrl,
-      body.asset.avifThumbUrl,
-      body.asset.webpThumbUrl,
-    ];
-    await Promise.all(
-      urls.map((u) => fs.rm(path.join(process.cwd(), 'public', u), { force: true })),
+    // Delete individual photo via admin endpoint
+    const delPhoto = await deleteMedia(
+      new Request(`http://localhost/api/admin/media/${body.asset.id}`, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: String(body.asset.id) }) },
     );
+    expect(delPhoto.status).toBe(200);
+
+    // Verify local file was cleaned up on delete
+    const existsAfter = await fs
+      .access(path.join(process.cwd(), 'public', body.asset.avifUrl))
+      .then(() => true)
+      .catch(() => false);
+    expect(existsAfter).toBe(false);
+
+    // Delete trip folder & clear library
+    const delTrip = await deleteTrip(
+      new Request(`http://localhost/api/admin/trips/${body.asset.tripId}`, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: String(body.asset.tripId) }) },
+    );
+    expect(delTrip.status).toBe(200);
+
+    const badClear = await deleteLibrary(
+      new Request('http://localhost/api/admin/library', {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm: 'nope' }),
+      }),
+    );
+    expect(badClear.status).toBe(400);
+
+    const okClear = await deleteLibrary(
+      new Request('http://localhost/api/admin/library', {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm: 'DELETE_ALL' }),
+      }),
+    );
+    expect(okClear.status).toBe(200);
   });
 });

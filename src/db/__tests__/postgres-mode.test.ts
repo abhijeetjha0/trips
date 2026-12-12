@@ -2,23 +2,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetPostgresBootstrapForTests } from '../bootstrap';
 import { getDb, hasDatabaseConfigured } from '../index';
 import {
+  clearAllLibraryData,
   createMediaAssetRecord,
   createTripRecord,
+  deleteMediaAssetById,
+  deleteTripById,
+  getAdminOverview,
   getCalendarMonth,
-  getStudioOverview,
   listPublishedTrips,
   syncPendingMediaToCalendar,
 } from '../repository';
 
-const { neonMock, selectRowsMock, insertReturnMock, updateWhereMock } = vi.hoisted(() => ({
-  neonMock: vi.fn((conn?: string) => {
-    void conn;
-    return () => Promise.resolve([]);
-  }),
-  selectRowsMock: vi.fn(),
-  insertReturnMock: vi.fn(),
-  updateWhereMock: vi.fn(),
-}));
+const { neonMock, selectRowsMock, insertReturnMock, updateWhereMock, deleteWhereMock } =
+  vi.hoisted(() => ({
+    neonMock: vi.fn((conn?: string) => {
+      void conn;
+      return () => Promise.resolve([{ db_bytes: 65536 }]);
+    }),
+    selectRowsMock: vi.fn(),
+    insertReturnMock: vi.fn(),
+    updateWhereMock: vi.fn(),
+    deleteWhereMock: vi.fn(),
+  }));
 
 vi.mock('@neondatabase/serverless', () => ({
   neon: (conn: string) => neonMock(conn),
@@ -57,6 +62,10 @@ vi.mock('drizzle-orm/neon-http', () => ({
         where: () => Promise.resolve(updateWhereMock()),
       }),
     }),
+    delete: () => ({
+      where: () => Promise.resolve(deleteWhereMock()),
+      then: (resolve: (v: unknown) => void) => Promise.resolve(deleteWhereMock()).then(resolve),
+    }),
   }),
 }));
 
@@ -77,7 +86,7 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     expect(getDb()).toBeDefined();
   });
 
-  it('reads trips, calendar, creates records, and runs calendar sync against Postgres', async () => {
+  it('reads trips, calendar, admin quotas, syncs, and deletes records against Postgres', async () => {
     process.env.DATABASE_URL = 'postgres://user:pass@ep-cool-host.neon.tech/trips';
 
     const tripRow = {
@@ -89,8 +98,8 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
       region: 'Himalayas',
       startDate: '2026-10-10',
       endDate: '2026-10-16',
-      coverAvifUrl: '/seed/spiti.avif',
-      coverWebpUrl: '/seed/spiti.webp',
+      coverAvifUrl: '/uploads/spiti.avif',
+      coverWebpUrl: '/uploads/spiti.webp',
       coverBlurDataUrl: 'data:image/webp;base64,AA==',
       coverWidth: 1200,
       coverHeight: 800,
@@ -122,12 +131,12 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     const mediaRow = {
       id: 1,
       tripId: 1,
-      momentId: null,
+      momentId: 1,
       originalFilename: 'key.jpg',
-      avifUrl: '/seed/spiti.avif',
-      webpUrl: '/seed/spiti.webp',
-      avifThumbUrl: '/seed/spiti-thumb.avif',
-      webpThumbUrl: '/seed/spiti-thumb.webp',
+      avifUrl: '/uploads/spiti.avif',
+      webpUrl: '/uploads/spiti.webp',
+      avifThumbUrl: '/uploads/spiti-thumb.avif',
+      webpThumbUrl: '/uploads/spiti-thumb.webp',
       blurDataUrl: 'data:image/webp;base64,AA==',
       width: 1200,
       height: 800,
@@ -154,12 +163,11 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     let callCount = 0;
     selectRowsMock.mockImplementation(() => {
       callCount += 1;
-      if (callCount === 1) return [tripRow]; // bootstrap check
       const mod = (callCount - 1) % 5;
-      if (mod === 1) return [tripRow];
-      if (mod === 2) return [placeRow];
-      if (mod === 3) return [momentRow];
-      if (mod === 4) return [mediaRow];
+      if (mod === 0) return [tripRow];
+      if (mod === 1) return [placeRow];
+      if (mod === 2) return [momentRow];
+      if (mod === 3) return [mediaRow];
       return [runRow];
     });
 
@@ -167,8 +175,9 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     expect(trips[0].slug).toBe('spiti');
     const cal = await getCalendarMonth(2026, 10);
     expect(cal.totalMoments).toBe(1);
-    const overview = await getStudioOverview();
-    expect(overview.compressionStats.totalAssets).toBe(1);
+    const overview = await getAdminOverview();
+    expect(overview.photoStats.totalPhotos).toBe(1);
+    expect(overview.storageQuota.db.provider).toBe('neon-postgres');
 
     insertReturnMock.mockReturnValueOnce([mediaRow]);
     const insertedMedia = await createMediaAssetRecord({
@@ -197,5 +206,20 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
 
     const syncRes = await syncPendingMediaToCalendar({ assetIds: [1] });
     expect(syncRes.syncedPhotosCount).toBe(1);
+
+    // Delete photo, trip, and clear all in Postgres branch
+    selectRowsMock
+      .mockReturnValueOnce([mediaRow])
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([tripRow])
+      .mockReturnValueOnce([]);
+    expect(await deleteMediaAssetById(1)).toBe(true);
+
+    selectRowsMock.mockReturnValueOnce([tripRow]).mockReturnValueOnce([mediaRow]);
+    expect(await deleteTripById(1)).toBe(true);
+
+    selectRowsMock.mockReturnValueOnce([mediaRow]).mockReturnValueOnce([tripRow]);
+    const cleared = await clearAllLibraryData();
+    expect(cleared.deletedPhotos).toBe(1);
   });
 });

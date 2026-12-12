@@ -4,11 +4,15 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readLocalStore, resetMemoryLocalStore, writeLocalStore } from '../local-store';
 import {
+  clearAllLibraryData,
   createMediaAssetRecord,
   createTripRecord,
+  deleteMediaAssetById,
+  deleteTripById,
+  getAdminOverview,
   getCalendarMonth,
-  getStudioOverview,
   getTripBySlug,
+  listLibraryFolders,
   listPlaces,
   listPublishedTrips,
   syncPendingMediaToCalendar,
@@ -20,28 +24,14 @@ describe('journey repository (local store mode)', () => {
     resetMemoryLocalStore();
   });
 
-  it('lists seeded published trips and fetches detail by slug', async () => {
-    const trips = await listPublishedTrips();
-    expect(trips.length).toBeGreaterThanOrEqual(4);
-    expect(trips[0].slug).toBe('south-goa-coastal-drift');
-
-    const detail = await getTripBySlug('spiti-high-altitude-loop');
-    expect(detail).not.toBeNull();
-    expect(detail?.moments.length).toBe(2);
-    expect(detail?.places.length).toBe(2);
-
-    const missing = await getTripBySlug('non-existent-slug');
-    expect(missing).toBeNull();
+  it('starts empty with no example seed data', async () => {
+    expect(await listPublishedTrips()).toEqual([]);
+    expect(await listLibraryFolders()).toEqual([]);
+    expect(await listPlaces()).toEqual([]);
+    expect(await getTripBySlug('non-existent-slug')).toBeNull();
   });
 
-  it('groups calendar moments and places by month', async () => {
-    const dec = await getCalendarMonth(2026, 12);
-    expect(dec.totalMoments).toBe(2);
-    expect(dec.days['2026-12-05']?.places[0]).toContain('Palolem');
-    expect(dec.availableMonths).toContain('2026-12');
-  });
-
-  it('syncs uploaded pending photos into calendar moments and places', async () => {
+  it('creates trips, syncs photos by calendar, computes admin quotas, and deletes records', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -52,8 +42,22 @@ describe('journey repository (local store mode)', () => {
       ),
     );
 
+    const createdTrip = await createTripRecord({
+      slug: 'ladakh-test',
+      title: 'Ladakh Test',
+      summary: 'High pass test',
+      destination: 'Leh, Ladakh',
+      region: 'Himalayas',
+      startDate: '2026-09-09',
+      endDate: '2026-09-12',
+      coverAvifUrl: '',
+      coverWebpUrl: '',
+      coverBlurDataUrl: '',
+    });
+    expect(createdTrip.slug).toBe('ladakh-test');
+
     const asset = await createMediaAssetRecord({
-      tripId: null,
+      tripId: createdTrip.id,
       momentId: null,
       originalFilename: 'pangong.jpg',
       avifUrl: '/uploads/pangong.avif',
@@ -82,53 +86,46 @@ describe('journey repository (local store mode)', () => {
     expect(sep.days['2026-09-10']?.momentCount).toBe(1);
     expect(sep.days['2026-09-10']?.places[0]).toContain('Pangong Lake Camp');
 
-    const overview = await getStudioOverview();
-    expect(overview.compressionStats.savedPercent).toBeGreaterThan(90);
+    const detail = await getTripBySlug('ladakh-test');
+    expect(detail?.moments.length).toBe(1);
+    expect(detail?.coverAvifUrl).toBe('/uploads/pangong.avif');
 
-    const createdTrip = await createTripRecord({
-      slug: 'ladakh-test',
-      title: 'Ladakh Test',
-      summary: 'High pass test',
-      destination: 'Leh, Ladakh',
-      region: 'Himalayas',
-      startDate: '2026-09-09',
-      endDate: '2026-09-12',
-      coverAvifUrl: '/seed/spiti.avif',
-      coverWebpUrl: '/seed/spiti.webp',
-      coverBlurDataUrl: 'data:image/webp;base64,AA==',
-    });
-    expect(createdTrip.slug).toBe('ladakh-test');
-    expect((await listPlaces()).length).toBeGreaterThan(0);
+    const folders = await listLibraryFolders();
+    expect(folders.length).toBe(1);
 
-    // Also verify manual place label fallback when photo has no GPS EXIF
-    const noGpsAsset = await createMediaAssetRecord({
-      tripId: null,
-      momentId: null,
-      originalFilename: 'manual.jpg',
-      avifUrl: '/uploads/manual.avif',
-      webpUrl: '/uploads/manual.webp',
-      avifThumbUrl: '/uploads/manual-thumb.avif',
-      webpThumbUrl: '/uploads/manual-thumb.webp',
-      blurDataUrl: 'data:image/webp;base64,AA==',
-      width: 1000,
-      height: 750,
-      originalBytes: 1_500_000,
-      compressedBytes: 55_000,
-      capturedAt: '2026-06-15T12:00:00.000Z',
-      calendarDate: '2026-06-15',
-      exifLat: null,
-      exifLng: null,
-      cameraModel: null,
-      syncStatus: 'pending',
-    });
+    const overview = await getAdminOverview();
+    expect(overview.photoStats.totalPhotos).toBe(1);
+    expect(overview.photoStats.totalPhotoBytes).toBe(90_000);
+    expect(overview.storageQuota.db.usedBytes).toBeGreaterThan(0);
 
-    const manualSync = await syncPendingMediaToCalendar({
-      assetIds: [noGpsAsset.id],
-      overridePlaceLabel: 'Coorg Mist',
-      overrideStory: 'Coffee estate walk',
+    // Delete single photo
+    expect(await deleteMediaAssetById(asset.id)).toBe(true);
+    expect(await deleteMediaAssetById(9999)).toBe(false);
+    const afterPhotoDelete = await getAdminOverview();
+    expect(afterPhotoDelete.photoStats.totalPhotos).toBe(0);
+
+    // Delete trip folder
+    expect(await deleteTripById(createdTrip.id)).toBe(true);
+    expect(await deleteTripById(9999)).toBe(false);
+    expect((await listPublishedTrips()).length).toBe(0);
+
+    // Clear all library data
+    const extra = await createTripRecord({
+      slug: 'goa-clear',
+      title: 'Goa',
+      summary: 'Coast',
+      destination: 'Goa',
+      region: 'Coast',
+      startDate: '2026-12-01',
+      endDate: '2026-12-02',
+      coverAvifUrl: '',
+      coverWebpUrl: '',
+      coverBlurDataUrl: '',
     });
-    expect(manualSync.createdPlacesCount).toBe(1);
-    expect(manualSync.createdMomentsCount).toBe(1);
+    expect(extra.id).toBeGreaterThan(0);
+    const cleared = await clearAllLibraryData();
+    expect(cleared.deletedTrips).toBe(1);
+    expect((await listPublishedTrips()).length).toBe(0);
   });
 
   it('persists local store JSON to disk when running outside Vitest flag', async () => {
@@ -141,7 +138,7 @@ describe('journey repository (local store mode)', () => {
 
     try {
       const store = await readLocalStore();
-      expect(store.trips.length).toBeGreaterThanOrEqual(4);
+      expect(store.trips).toEqual([]);
       store.syncRuns.push({
         id: 99,
         syncedPhotosCount: 0,

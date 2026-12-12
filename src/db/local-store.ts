@@ -7,13 +7,6 @@ import type {
   SyncRunSummary,
   TripRecord,
 } from '@/types/trips';
-import {
-  INITIAL_SYNC_RUN,
-  SEED_MOMENTS,
-  SEED_PLACES,
-  SEED_TRIPS,
-  buildSeedMediaAsset,
-} from './seed-data';
 
 export interface LocalStoreData {
   nextIds: {
@@ -35,67 +28,19 @@ function getStorePath(): string {
 }
 
 export function createInitialLocalStore(): LocalStoreData {
-  const placesList: PlaceRecord[] = SEED_PLACES.map((p, idx) => ({
-    ...p,
-    id: idx + 1,
-  }));
-
-  const tripsList: TripRecord[] = SEED_TRIPS.map((t, idx) => ({
-    ...t,
-    id: idx + 1,
-  }));
-
-  const momentsList: Array<Omit<MomentRecord, 'media' | 'place'>> = [];
-  const mediaList: MediaAssetRecord[] = [];
-
-  SEED_MOMENTS.forEach((m, idx) => {
-    const trip = tripsList.find((t) => t.slug === m.tripSlug) ?? null;
-    const place = placesList.find((p) => p.coordKey === m.placeCoordKey) ?? null;
-    const momentId = idx + 1;
-
-    momentsList.push({
-      id: momentId,
-      tripId: trip?.id ?? null,
-      placeId: place?.id ?? null,
-      title: m.title,
-      story: m.story,
-      calendarDate: m.calendarDate,
-      capturedAt: m.capturedAt,
-      placeLabel: m.placeLabel,
-      highlight: m.highlight,
-      sortOrder: m.sortOrder,
-    });
-
-    const assetSeed = buildSeedMediaAsset(
-      m.photoStem,
-      m.capturedAt,
-      m.calendarDate,
-      place?.latitude ?? null,
-      place?.longitude ?? null,
-    );
-
-    mediaList.push({
-      ...assetSeed,
-      id: idx + 1,
-      tripId: trip?.id ?? null,
-      momentId,
-      createdAt: m.capturedAt,
-    });
-  });
-
   return {
     nextIds: {
-      trips: tripsList.length + 1,
-      places: placesList.length + 1,
-      moments: momentsList.length + 1,
-      media: mediaList.length + 1,
-      syncRuns: 2,
+      trips: 1,
+      places: 1,
+      moments: 1,
+      media: 1,
+      syncRuns: 1,
     },
-    trips: tripsList,
-    places: placesList,
-    moments: momentsList,
-    mediaAssets: mediaList,
-    syncRuns: [{ ...INITIAL_SYNC_RUN, id: 1 }],
+    trips: [],
+    places: [],
+    moments: [],
+    mediaAssets: [],
+    syncRuns: [],
   };
 }
 

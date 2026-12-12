@@ -33,8 +33,8 @@ const sampleTrips: TripRecord[] = [
     region: 'Konkan Coast',
     startDate: '2026-12-04',
     endDate: '2026-12-07',
-    coverAvifUrl: '/seed/goa.avif',
-    coverWebpUrl: '/seed/goa.webp',
+    coverAvifUrl: '/uploads/goa.avif',
+    coverWebpUrl: '/uploads/goa.webp',
     coverBlurDataUrl: 'data:image/webp;base64,AA==',
     coverWidth: 1200,
     coverHeight: 800,
@@ -59,9 +59,16 @@ const sampleCalendar: CalendarMonthResponse = {
       momentCount: 1,
       photoCount: 1,
       places: ['Palolem Cove, Canacona'],
-      trips: [{ id: 1, slug: 'south-goa-coastal-drift', title: 'South Goa Coastal Drift', accentColor: '#0369a1' }],
-      coverThumbAvif: '/seed/goa-thumb.avif',
-      coverThumbWebp: '/seed/goa-thumb.webp',
+      trips: [
+        {
+          id: 1,
+          slug: 'south-goa-coastal-drift',
+          title: 'South Goa Coastal Drift',
+          accentColor: '#0369a1',
+        },
+      ],
+      coverThumbAvif: '/uploads/goa-thumb.avif',
+      coverThumbWebp: '/uploads/goa-thumb.webp',
       coverBlurDataUrl: 'data:image/webp;base64,AA==',
       moments: [
         {
@@ -82,10 +89,10 @@ const sampleCalendar: CalendarMonthResponse = {
               tripId: 1,
               momentId: 1,
               originalFilename: 'goa.jpg',
-              avifUrl: '/seed/goa.avif',
-              webpUrl: '/seed/goa.webp',
-              avifThumbUrl: '/seed/goa-thumb.avif',
-              webpThumbUrl: '/seed/goa-thumb.webp',
+              avifUrl: '/uploads/goa.avif',
+              webpUrl: '/uploads/goa.webp',
+              avifThumbUrl: '/uploads/goa-thumb.avif',
+              webpThumbUrl: '/uploads/goa-thumb.webp',
               blurDataUrl: 'data:image/webp;base64,AA==',
               width: 1200,
               height: 800,
@@ -105,6 +112,15 @@ const sampleCalendar: CalendarMonthResponse = {
     },
   },
 };
+
+const sampleFolders: TripDetail[] = [
+  {
+    ...sampleTrips[0],
+    places: samplePlaces,
+    moments: sampleCalendar.days['2026-12-05'].moments,
+    media: sampleCalendar.days['2026-12-05'].moments[0].media,
+  },
+];
 
 describe('UI components', () => {
   beforeEach(() => {
@@ -127,7 +143,6 @@ describe('UI components', () => {
     expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light dark');
     expect(localStorage.getItem('color-scheme')).toBeNull();
 
-    // Multi-tab storage event sync
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'color-scheme', newValue: 'dark' }));
     });
@@ -157,7 +172,6 @@ describe('UI components', () => {
     expect(screen.getByText('December 2026')).toBeInTheDocument();
     expect(screen.getByText('Low Tide Kayak')).toBeInTheDocument();
 
-    // Select a day cell and a quick-jump month chip
     fireEvent.click(screen.getByRole('button', { name: /2026-12-05/ }));
     expect(screen.getByText('Low Tide Kayak')).toBeInTheDocument();
 
@@ -165,15 +179,38 @@ describe('UI components', () => {
     await waitFor(() => expect(screen.getByText('November 2026')).toBeInTheDocument());
   });
 
-  it('filters JourneyShowcaseClient trips by place pill, region, and search query', () => {
+  it('navigates folder explorer, breadcrumbs, view modes, and filters in JourneyShowcaseClient', () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    });
+
     render(
       <JourneyShowcaseClient
         trips={sampleTrips}
+        folders={sampleFolders}
         places={samplePlaces}
         initialCalendar={sampleCalendar}
       />,
     );
 
+    // Toggle list/grid view
+    fireEvent.click(screen.getByRole('button', { name: 'Folder list view' }));
+    expect(screen.getByText('View Story →')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Folder grid view' }));
+
+    // Browse inside Trip Folder -> Date Subfolder -> Photo preview dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Browse Folder' }));
+    fireEvent.click(screen.getByRole('button', { name: /2026-12-05.*1 photo/ }));
+    expect(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ }));
+    expect(screen.getByRole('button', { name: 'Close photo preview' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close photo preview' }));
+
+    // Return to root via breadcrumb & test filters
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(screen.getByRole('button', { name: /Palolem Cove · Canacona/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Konkan Coast' }));
 
@@ -185,7 +222,7 @@ describe('UI components', () => {
     expect(screen.getByText(/All Trip Journeys \(1\)/)).toBeInTheDocument();
   });
 
-  it('renders TripDetailClient moments, compression savings, and lightbox dialog', () => {
+  it('renders TripDetailClient moments without compression metrics and opens lightbox dialog', () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     });
@@ -193,16 +230,10 @@ describe('UI components', () => {
       this.removeAttribute('open');
     });
 
-    const detail: TripDetail = {
-      ...sampleTrips[0],
-      places: samplePlaces,
-      moments: sampleCalendar.days['2026-12-05'].moments,
-      media: sampleCalendar.days['2026-12-05'].moments[0].media,
-    };
-
-    render(<TripDetailClient trip={detail} />);
+    render(<TripDetailClient trip={sampleFolders[0]} />);
     expect(screen.getByText('Low Tide Kayak')).toBeInTheDocument();
-    expect(screen.getByText('97%')).toBeInTheDocument();
+    expect(screen.queryByText(/AVIF/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/97%/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ }));
     expect(screen.getByRole('button', { name: 'Close photo preview' })).toBeInTheDocument();
