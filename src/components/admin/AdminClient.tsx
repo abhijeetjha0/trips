@@ -2,26 +2,29 @@
 
 import exifr from 'exifr';
 import {
+  AlertTriangle,
   CalendarDays,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Database,
-  Folder,
-  FolderOpen,
-  FolderPlus,
   HardDrive,
   Image as ImageIcon,
   Lock,
   LogOut,
+  MapPin,
+  PlusCircle,
   RefreshCw,
   ShieldCheck,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { DatePill } from '@/components/ui/Badges';
 import { OptimizedPicture } from '@/components/ui/OptimizedPicture';
+import { extractDateFromFilename } from '@/lib/media/exif';
 import type {
   AdminOverviewData,
   MediaAssetRecord,
@@ -36,6 +39,23 @@ export interface AdminInitialPayload extends Partial<AdminOverviewData> {
   accessKeyEnabled?: boolean;
   allowedEmail?: string;
   oauthError?: string | null;
+}
+
+interface ScannedPhotoItem {
+  id: string;
+  file: File;
+  previewUrl: string;
+  scannedDate: string | null;
+  autofilledDate: string;
+  capturedAt: string | null;
+  dateStatus: 'exif' | 'filename' | 'needs-confirmation';
+  dateReason: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  cameraModel: string | null;
+  make: string | null;
+  model: string | null;
+  exposureSummary: string | null;
 }
 
 type ConfirmAction =
@@ -83,7 +103,7 @@ function formatQuotaLabel(provider: string): string {
   if (provider === 'neon-postgres') return 'Neon Postgres (Free Tier 512 MB)';
   if (provider === 'upstash-redis') return 'Upstash Redis (Free Tier 256 MB)';
   if (provider === 'vercel-blob') return 'Vercel Blob (Hobby 1 GB)';
-  if (provider === 'local-uploads') return 'Local Uploads Folder';
+  if (provider === 'local-uploads') return 'Local Uploads Storage';
   return 'Local JSON Store';
 }
 
@@ -99,19 +119,18 @@ function buildCalendarCells(year: number, month: number): Array<string | null> {
   return cells;
 }
 
-async function prepareClientUpload(file: File): Promise<{
-  uploadFile: File;
-  clientOriginalBytes: number;
-  extractedDate: string | null;
-  extractedLat: number | null;
-  extractedLng: number | null;
-  extractedCamera: string | null;
-}> {
-  const clientOriginalBytes = file.size;
-  let extractedDate: string | null = null;
-  let extractedLat: number | null = null;
-  let extractedLng: number | null = null;
-  let extractedCamera: string | null = null;
+async function scanPhotoMetadata(
+  file: File,
+  todayIso: string,
+  fallbackCalendarDate: string,
+): Promise<ScannedPhotoItem> {
+  let exifDate: string | null = null;
+  let capturedAt: string | null = null;
+  let latitude: number | null = null;
+  let longitude: number | null = null;
+  let make: string | null = null;
+  let model: string | null = null;
+  let exposureSummary: string | null = null;
 
   try {
     const parsed = await exifr.parse(file, {
@@ -122,41 +141,112 @@ async function prepareClientUpload(file: File): Promise<{
         'ModifyDate',
         'Make',
         'Model',
+        'ISO',
+        'FNumber',
+        'ExposureTime',
+        'FocalLength',
         'latitude',
         'longitude',
       ],
     });
+
     const dt = parsed?.DateTimeOriginal ?? parsed?.CreateDate ?? parsed?.ModifyDate;
     if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
-      extractedDate = dt.toISOString().slice(0, 10);
+      capturedAt = dt.toISOString();
+      exifDate = capturedAt.slice(0, 10);
+    } else if (typeof dt === 'string') {
+      const normalized = new Date(dt.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3'));
+      if (!Number.isNaN(normalized.getTime())) {
+        capturedAt = normalized.toISOString();
+        exifDate = capturedAt.slice(0, 10);
+      }
     }
+
     if (typeof parsed?.latitude === 'number' && Number.isFinite(parsed.latitude)) {
-      extractedLat = Number(parsed.latitude.toFixed(6));
+      latitude = Number(parsed.latitude.toFixed(6));
     }
     if (typeof parsed?.longitude === 'number' && Number.isFinite(parsed.longitude)) {
-      extractedLng = Number(parsed.longitude.toFixed(6));
+      longitude = Number(parsed.longitude.toFixed(6));
     }
-    const make = typeof parsed?.Make === 'string' ? parsed.Make.trim() : '';
-    const model = typeof parsed?.Model === 'string' ? parsed.Model.trim() : '';
-    extractedCamera = [make, model].filter(Boolean).join(' ').trim() || null;
+    make = typeof parsed?.Make === 'string' ? parsed.Make.trim() || null : null;
+    model = typeof parsed?.Model === 'string' ? parsed.Model.trim() || null : null;
+
+    const parts: string[] = [];
+    if (typeof parsed?.FocalLength === 'number') parts.push(`${Math.round(parsed.FocalLength)}mm`);
+    if (typeof parsed?.FNumber === 'number') parts.push(`f/${parsed.FNumber}`);
+    if (typeof parsed?.ISO === 'number') parts.push(`ISO ${parsed.ISO}`);
+    if (parts.length > 0) exposureSummary = parts.join(' · ');
   } catch {
-    // Server also inspects EXIF when available
+    // Ignore client EXIF parse errors; filename & lastModified autofill still run
   }
 
-  // Keep under Vercel's 4.5MB serverless body limit by shrinking oversized originals client-side
-  if (file.size <= 3_500_000) {
-    return {
-      uploadFile: file,
-      clientOriginalBytes,
-      extractedDate,
-      extractedLat,
-      extractedLng,
-      extractedCamera,
-    };
+  const cameraModel = [make, model].filter(Boolean).join(' ').trim() || null;
+  const filenameDate = extractDateFromFilename(file.name);
+  const lastModifiedIso =
+    typeof file.lastModified === 'number' && file.lastModified > 0
+      ? new Date(file.lastModified).toISOString().slice(0, 10)
+      : null;
+
+  let dateStatus: ScannedPhotoItem['dateStatus'] = 'needs-confirmation';
+  let dateReason: string | null = null;
+  let autofilledDate = fallbackCalendarDate;
+
+  if (exifDate && exifDate !== todayIso) {
+    dateStatus = 'exif';
+    autofilledDate = exifDate;
+  } else if (exifDate === todayIso) {
+    dateStatus = 'needs-confirmation';
+    autofilledDate = filenameDate && filenameDate !== todayIso ? filenameDate : todayIso;
+    dateReason = 'Photo EXIF date is showing today. Confirm or tag the right calendar date.';
+  } else if (filenameDate && filenameDate !== todayIso) {
+    dateStatus = 'filename';
+    autofilledDate = filenameDate;
+  } else if (lastModifiedIso && lastModifiedIso !== todayIso) {
+    dateStatus = 'needs-confirmation';
+    autofilledDate = lastModifiedIso;
+    dateReason = 'No EXIF capture date found; autofilled from file modified date. Please verify.';
+  } else {
+    dateStatus = 'needs-confirmation';
+    autofilledDate = filenameDate ?? fallbackCalendarDate;
+    dateReason =
+      'Photo date is unknown or showing today. Autofilled — please tag the right date on the calendar.';
+  }
+
+  let previewUrl = '';
+  try {
+    if (typeof URL.createObjectURL === 'function') {
+      previewUrl = URL.createObjectURL(file);
+    }
+  } catch {
+    previewUrl = '';
+  }
+
+  return {
+    id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 6)}`,
+    file,
+    previewUrl,
+    scannedDate: exifDate ?? filenameDate,
+    autofilledDate,
+    capturedAt,
+    dateStatus,
+    dateReason,
+    latitude,
+    longitude,
+    cameraModel,
+    make,
+    model,
+    exposureSummary,
+  };
+}
+
+async function prepareUploadFile(item: ScannedPhotoItem): Promise<File> {
+  // Keep raw file under 3.5MB so server preserves full raw EXIF; larger files pre-shrink in browser
+  if (item.file.size <= 3_500_000) {
+    return item.file;
   }
 
   try {
-    const bitmap = await createImageBitmap(file);
+    const bitmap = await createImageBitmap(item.file);
     const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -165,53 +255,20 @@ async function prepareClientUpload(file: File): Promise<{
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      return {
-        uploadFile: file,
-        clientOriginalBytes,
-        extractedDate,
-        extractedLat,
-        extractedLng,
-        extractedCamera,
-      };
-    }
+    if (!ctx) return item.file;
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/jpeg', 0.84),
     );
-    if (!blob) {
-      return {
-        uploadFile: file,
-        clientOriginalBytes,
-        extractedDate,
-        extractedLat,
-        extractedLng,
-        extractedCamera,
-      };
-    }
+    if (!blob) return item.file;
 
-    const shrunk = new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), {
+    return new File([blob], item.file.name.replace(/\.[^.]+$/, '.jpg'), {
       type: 'image/jpeg',
     });
-    return {
-      uploadFile: shrunk,
-      clientOriginalBytes,
-      extractedDate,
-      extractedLat,
-      extractedLng,
-      extractedCamera,
-    };
   } catch {
-    return {
-      uploadFile: file,
-      clientOriginalBytes,
-      extractedDate,
-      extractedLat,
-      extractedLng,
-      extractedCamera,
-    };
+    return item.file;
   }
 }
 
@@ -229,26 +286,30 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   const [calYear, setCalYear] = useState(() => Number(todayIso.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(todayIso.slice(5, 7)));
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(todayIso);
-  const [dateMode, setDateMode] = useState<'calendar' | 'exif'>('calendar');
+  const [dateMode, setDateMode] = useState<'calendar' | 'exif'>('exif');
+  const [dateConfirmed, setDateConfirmed] = useState(false);
 
-  // Upload form state
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  // Scanned queue & click-to-pick state
+  const [scannedItems, setScannedItems] = useState<ScannedPhotoItem[]>([]);
+  const [pickedItemId, setPickedItemId] = useState<string | null>(null);
   const [placeLabel, setPlaceLabel] = useState('');
   const [story, setStory] = useState('');
   const [tripId, setTripId] = useState('');
 
-  // New trip folder state
-  const [newTripTitle, setNewTripTitle] = useState('');
-  const [newTripDest, setNewTripDest] = useState('');
-  const [newTripRegion, setNewTripRegion] = useState('');
-  const [newTripStart, setNewTripStart] = useState(todayIso);
-  const [newTripEnd, setNewTripEnd] = useState(todayIso);
+  // New Trip Location state (no Start/End Date, no Destination/Region)
+  const [newLocationName, setNewLocationName] = useState('');
+  const [newLocationSummary, setNewLocationSummary] = useState('');
 
-  // File manager navigation state
-  const [activeTripFolderId, setActiveTripFolderId] = useState<number | 'unassigned' | null>(null);
-  const [activeDateFolder, setActiveDateFolder] = useState<string | null>(null);
+  // Trip Location navigation state
+  const [activeTripLocationId, setActiveTripLocationId] = useState<number | 'unassigned' | null>(
+    null,
+  );
+  const [activeDateGroup, setActiveDateGroup] = useState<string | null>(null);
 
-  // Confirmation modal
+  // Uploaded photo metadata inspector dialog & delete confirmation modal
+  const [inspectedAsset, setInspectedAsset] = useState<MediaAssetRecord | null>(null);
+  const inspectDialogRef = useRef<HTMLDialogElement | null>(null);
+
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmAction | null>(null);
   const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -262,6 +323,79 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       dialog.close();
     }
   }, [pendingConfirm]);
+
+  useEffect(() => {
+    const dialog = inspectDialogRef.current;
+    if (!dialog) return;
+    if (inspectedAsset) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [inspectedAsset]);
+
+  const clearScannedItems = (items: ScannedPhotoItem[]) => {
+    for (const item of items) {
+      if (item.previewUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  };
+
+  const applyScannedItemToForm = (item: ScannedPhotoItem) => {
+    setPickedItemId(item.id);
+    const chosenDate = item.autofilledDate;
+    setSelectedCalendarDate(chosenDate);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(chosenDate)) {
+      setCalYear(Number(chosenDate.slice(0, 4)));
+      setCalMonth(Number(chosenDate.slice(5, 7)));
+    }
+    setDateMode(item.dateStatus === 'exif' ? 'exif' : 'calendar');
+    setDateConfirmed(item.dateStatus !== 'needs-confirmation');
+
+    if (item.latitude != null && item.longitude != null && !placeLabel.trim()) {
+      setPlaceLabel(`${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`);
+    }
+  };
+
+  const handleFileSelect = async (filesList: FileList | null) => {
+    clearScannedItems(scannedItems);
+    const files = Array.from(filesList ?? []);
+    if (files.length === 0) {
+      setScannedItems([]);
+      setPickedItemId(null);
+      setDateConfirmed(false);
+      return;
+    }
+
+    const scanned = await Promise.all(
+      files.map((f) => scanPhotoMetadata(f, todayIso, selectedCalendarDate)),
+    );
+    setScannedItems(scanned);
+    if (scanned[0]) {
+      applyScannedItemToForm(scanned[0]);
+    }
+  };
+
+  const pickMetadataFromUploadedAsset = (asset: MediaAssetRecord) => {
+    if (asset.calendarDate && /^\d{4}-\d{2}-\d{2}$/.test(asset.calendarDate)) {
+      setSelectedCalendarDate(asset.calendarDate);
+      setCalYear(Number(asset.calendarDate.slice(0, 4)));
+      setCalMonth(Number(asset.calendarDate.slice(5, 7)));
+      setDateMode('calendar');
+      setDateConfirmed(asset.calendarDate !== todayIso);
+    }
+    if (asset.tripId != null) {
+      setTripId(String(asset.tripId));
+    }
+    if (asset.exifLat != null && asset.exifLng != null) {
+      setPlaceLabel(`${asset.exifLat.toFixed(4)}, ${asset.exifLng.toFixed(4)}`);
+    }
+    setInspectedAsset(null);
+    setStatusMessage(
+      `Picked metadata from ${asset.originalFilename} (${asset.calendarDate ?? 'undated'}).`,
+    );
+  };
 
   const refreshOverview = async () => {
     const res = await fetch('/api/admin/auth', { cache: 'no-store' });
@@ -303,26 +437,44 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
     });
   };
 
+  const needsDateReview = useMemo(
+    () => scannedItems.some((item) => item.dateStatus === 'needs-confirmation'),
+    [scannedItems],
+  );
+
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault();
-    if (selectedFiles.length === 0) return;
+    if (scannedItems.length === 0) return;
+    if (needsDateReview && !dateConfirmed && selectedCalendarDate === todayIso) {
+      setStatusMessage(
+        'Please confirm the date or tag the right date on the calendar before uploading.',
+      );
+      return;
+    }
+
     setBusy(true);
     setStatusMessage(null);
     let uploadedCount = 0;
     let lastError: string | null = null;
 
     try {
-      for (const file of selectedFiles) {
-        const prepared = await prepareClientUpload(file);
+      for (const item of scannedItems) {
+        const uploadFile = await prepareUploadFile(item);
         const form = new FormData();
-        form.append('file', prepared.uploadFile);
-        form.append('clientOriginalBytes', String(prepared.clientOriginalBytes));
-        form.append('fallbackDate', selectedCalendarDate);
+        form.append('file', uploadFile);
+        form.append('clientOriginalBytes', String(item.file.size));
+        form.append(
+          'fallbackDate',
+          dateMode === 'calendar' ? selectedCalendarDate : item.autofilledDate,
+        );
         form.append('dateMode', dateMode);
-        if (prepared.extractedDate) form.append('exifDate', prepared.extractedDate);
-        if (prepared.extractedLat != null) form.append('exifLat', String(prepared.extractedLat));
-        if (prepared.extractedLng != null) form.append('exifLng', String(prepared.extractedLng));
-        if (prepared.extractedCamera) form.append('exifCamera', prepared.extractedCamera);
+        if (item.scannedDate) form.append('exifDate', item.scannedDate);
+        if (item.capturedAt) form.append('exifCapturedAt', item.capturedAt);
+        if (item.latitude != null) form.append('exifLat', String(item.latitude));
+        if (item.longitude != null) form.append('exifLng', String(item.longitude));
+        if (item.cameraModel) form.append('exifCamera', item.cameraModel);
+        if (item.make) form.append('exifMake', item.make);
+        if (item.model) form.append('exifModel', item.model);
         if (placeLabel.trim()) form.append('placeLabel', placeLabel.trim());
         if (story.trim()) form.append('story', story.trim());
         if (tripId) form.append('tripId', tripId);
@@ -335,7 +487,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         };
 
         if (!res.ok) {
-          lastError = data.error ?? `Failed to upload ${file.name}.`;
+          lastError = data.error ?? `Failed to upload ${item.file.name}.`;
           break;
         }
         uploadedCount += 1;
@@ -349,11 +501,12 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         );
       } else {
         setStatusMessage(
-          `Uploaded ${uploadedCount} photo${uploadedCount === 1 ? '' : 's'} to ${
-            dateMode === 'calendar' ? selectedCalendarDate : 'calendar'
-          } (each under 500 KB).`,
+          `Uploaded ${uploadedCount} photo${uploadedCount === 1 ? '' : 's'} to ${selectedCalendarDate} with metadata preserved (under 500 KB each).`,
         );
-        setSelectedFiles([]);
+        clearScannedItems(scannedItems);
+        setScannedItems([]);
+        setPickedItemId(null);
+        setDateConfirmed(false);
         if (fileInputRef.current) fileInputRef.current.value = '';
         setPlaceLabel('');
         setStory('');
@@ -385,7 +538,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
     }
   };
 
-  const handleCreateTrip = async (e: FormEvent) => {
+  const handleCreateTripLocation = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setStatusMessage(null);
@@ -394,22 +547,18 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: newTripTitle,
-          destination: newTripDest,
-          region: newTripRegion || 'Journey',
-          startDate: newTripStart,
-          endDate: newTripEnd,
+          title: newLocationName,
+          summary: newLocationSummary,
         }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
-        setStatusMessage(err.error ?? 'Could not create trip folder.');
+        setStatusMessage(err.error ?? 'Could not create Trip Location.');
         return;
       }
-      setNewTripTitle('');
-      setNewTripDest('');
-      setNewTripRegion('');
-      setStatusMessage('Created new trip folder.');
+      setNewLocationName('');
+      setNewLocationSummary('');
+      setStatusMessage('Created new Trip Location.');
       await refreshOverview();
     } finally {
       setBusy(false);
@@ -436,14 +585,14 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         const res = await fetch(`/api/admin/trips/${action.trip.id}`, { method: 'DELETE' });
         if (!res.ok) {
           const err = (await res.json().catch(() => ({}))) as { error?: string };
-          setStatusMessage(err.error ?? 'Could not delete trip folder.');
+          setStatusMessage(err.error ?? 'Could not delete Trip Location.');
           return;
         }
-        if (activeTripFolderId === action.trip.id) {
-          setActiveTripFolderId(null);
-          setActiveDateFolder(null);
+        if (activeTripLocationId === action.trip.id) {
+          setActiveTripLocationId(null);
+          setActiveDateGroup(null);
         }
-        setStatusMessage(`Deleted trip folder "${action.trip.title}" and its photos.`);
+        setStatusMessage(`Deleted Trip Location "${action.trip.title}" and its photos.`);
       } else if (action.type === 'clear-all') {
         const res = await fetch('/api/admin/library', {
           method: 'DELETE',
@@ -455,9 +604,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           setStatusMessage(err.error ?? 'Could not clear database.');
           return;
         }
-        setActiveTripFolderId(null);
-        setActiveDateFolder(null);
-        setStatusMessage('Cleared all trips, moments, places, and photos from the database.');
+        setActiveTripLocationId(null);
+        setActiveDateGroup(null);
+        setStatusMessage('Cleared all Trip Locations, moments, places, and photos from the database.');
       }
       await refreshOverview();
     } finally {
@@ -479,39 +628,40 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   const calendarCells = useMemo(() => buildCalendarCells(calYear, calMonth), [calYear, calMonth]);
   const selectedDayPhotos = mediaByDate.get(selectedCalendarDate) ?? [];
 
-  const activeTripFolder = useMemo(
-    () => (typeof activeTripFolderId === 'number'
-      ? (state.trips ?? []).find((t) => t.id === activeTripFolderId) ?? null
-      : null),
-    [state.trips, activeTripFolderId],
+  const activeTripLocation = useMemo(
+    () =>
+      typeof activeTripLocationId === 'number'
+        ? ((state.trips ?? []).find((t) => t.id === activeTripLocationId) ?? null)
+        : null,
+    [state.trips, activeTripLocationId],
   );
 
-  const folderMedia = useMemo(() => {
+  const locationMedia = useMemo(() => {
     const all = state.media ?? [];
-    if (activeTripFolderId === 'unassigned') {
+    if (activeTripLocationId === 'unassigned') {
       return all.filter((m) => m.tripId == null);
     }
-    if (typeof activeTripFolderId === 'number') {
-      return all.filter((m) => m.tripId === activeTripFolderId);
+    if (typeof activeTripLocationId === 'number') {
+      return all.filter((m) => m.tripId === activeTripLocationId);
     }
     return [];
-  }, [state.media, activeTripFolderId]);
+  }, [state.media, activeTripLocationId]);
 
-  const dateSubfolders = useMemo(() => {
+  const dateSubgroups = useMemo(() => {
     const map = new Map<string, MediaAssetRecord[]>();
-    for (const m of folderMedia) {
+    for (const m of locationMedia) {
       const key = m.calendarDate ?? 'Undated';
       const arr = map.get(key) ?? [];
       arr.push(m);
       map.set(key, arr);
     }
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [folderMedia]);
+  }, [locationMedia]);
 
   const visibleFiles = useMemo(() => {
-    if (!activeDateFolder) return [];
-    return folderMedia.filter((m) => (m.calendarDate ?? 'Undated') === activeDateFolder);
-  }, [folderMedia, activeDateFolder]);
+    if (!activeDateGroup) return [];
+    return locationMedia.filter((m) => (m.calendarDate ?? 'Undated') === activeDateGroup);
+  }, [locationMedia, activeDateGroup]);
 
   const stepCalendarMonth = (delta: number) => {
     const next = new Date(Date.UTC(calYear, calMonth - 1 + delta, 1));
@@ -533,7 +683,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           <h1 className="section-heading mt-2 font-bold">Sign in to Trip Admin</h1>
           <p className="mt-2 text-sm" style={{ color: 'var(--text-muted)' }}>
             Access is restricted exclusively to{' '}
-            <strong className="font-semibold">{state.allowedEmail ?? 'abhijeetjha0@gmail.com'}</strong>.
+            <strong className="font-semibold">
+              {state.allowedEmail ?? 'abhijeetjha0@gmail.com'}
+            </strong>
+            .
           </p>
 
           {authError ? (
@@ -562,7 +715,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           ) : null}
 
           {state.accessKeyEnabled ? (
-            <form onSubmit={handleAccessKeyLogin} className="mt-5 space-y-3 border-t pt-5"
+            <form
+              onSubmit={handleAccessKeyLogin}
+              className="mt-5 space-y-3 border-t pt-5"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div>
@@ -637,7 +792,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
+          <div
+            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
             style={{ color: 'var(--accent)' }}
           >
             <ShieldCheck className="size-4" aria-hidden="true" />
@@ -645,8 +801,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           </div>
           <h1 className="section-heading mt-1 font-extrabold">Trip Library Admin</h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
-            Upload photos by calendar date, organize trip folders, monitor database storage, and
-            manage library records.
+            Auto-scan photo metadata, pick dates on the calendar, organize by Trip Location, and
+            manage database storage.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -666,7 +822,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           <button
             type="button"
             onClick={() => setPendingConfirm({ type: 'clear-all' })}
-            disabled={busy || (state.photoStats?.totalPhotos === 0 && (state.trips?.length ?? 0) === 0)}
+            disabled={
+              busy || (state.photoStats?.totalPhotos === 0 && (state.trips?.length ?? 0) === 0)
+            }
             className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
@@ -693,7 +851,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             backgroundColor: 'var(--bg-elevated)',
           }}
         >
-          <CheckCircle2 className="size-4 shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+          <CheckCircle2
+            className="size-4 shrink-0"
+            style={{ color: 'var(--accent)' }}
+            aria-hidden="true"
+          />
           <span>{statusMessage}</span>
         </div>
       ) : null}
@@ -701,18 +863,24 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       {/* Admin-only Storage & Photo Count Overview */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="surface-card p-4">
-          <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div
+            className="flex items-center justify-between text-xs"
+            style={{ color: 'var(--text-muted)' }}
+          >
             <span>Total Photos</span>
             <ImageIcon className="size-4" aria-hidden="true" />
           </div>
           <p className="mt-1.5 text-2xl font-bold">{state.photoStats?.totalPhotos ?? 0}</p>
           <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Across {state.trips?.length ?? 0} trip folder{state.trips?.length === 1 ? '' : 's'}
+            Across {state.trips?.length ?? 0} Trip Location{state.trips?.length === 1 ? '' : 's'}
           </p>
         </div>
 
         <div className="surface-card p-4">
-          <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div
+            className="flex items-center justify-between text-xs"
+            style={{ color: 'var(--text-muted)' }}
+          >
             <span>Total Photo Size</span>
             <HardDrive className="size-4" aria-hidden="true" />
           </div>
@@ -720,13 +888,16 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             {formatBytes(state.photoStats?.totalPhotoBytes ?? 0)}
           </p>
           <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Every photo kept under 500 KB
+            Under 500 KB each · metadata preserved
           </p>
         </div>
 
         {dbQuota ? (
           <div className="surface-card p-4">
-            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div
+              className="flex items-center justify-between text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
               <span>DB Storage</span>
               <Database className="size-4" aria-hidden="true" />
             </div>
@@ -753,7 +924,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
         {mediaQuota ? (
           <div className="surface-card p-4">
-            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div
+              className="flex items-center justify-between text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
               <span>Media Storage</span>
               <HardDrive className="size-4" aria-hidden="true" />
             </div>
@@ -779,13 +953,15 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         ) : null}
       </div>
 
-      {/* Add Photo by Calendar */}
+      {/* Add Photo by Calendar + Auto-Scan Metadata */}
       <section aria-labelledby="calendar-upload-heading" className="surface-card p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
+            <div
+              className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
               style={{ color: 'var(--accent)' }}
             >
               <CalendarDays className="size-4" aria-hidden="true" />
@@ -847,6 +1023,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                     onClick={() => {
                       setSelectedCalendarDate(iso);
                       setDateMode('calendar');
+                      setDateConfirmed(iso !== todayIso);
                     }}
                     aria-pressed={isSelected}
                     aria-label={`Select calendar date ${iso} (${dayPhotos.length} photos)`}
@@ -884,12 +1061,14 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             </div>
 
             {selectedDayPhotos.length > 0 ? (
-              <div className="mt-4 space-y-2 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold">
-                    Photos on {selectedCalendarDate} ({selectedDayPhotos.length})
-                  </p>
-                </div>
+              <div
+                className="mt-4 space-y-2 border-t pt-4"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <p className="text-xs font-semibold">
+                  Photos on {selectedCalendarDate} ({selectedDayPhotos.length}) — click to pick
+                  metadata
+                </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {selectedDayPhotos.map((asset) => (
                     <div
@@ -900,7 +1079,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         backgroundColor: 'var(--bg-elevated)',
                       }}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setInspectedAsset(asset)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
                         <div className="size-11 shrink-0 overflow-hidden rounded-lg">
                           <OptimizedPicture
                             avifUrl={asset.avifThumbUrl}
@@ -913,11 +1096,12 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         </div>
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold">{asset.originalFilename}</p>
-                          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          <p className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
                             {formatBytes(asset.compressedBytes)}
+                            {asset.cameraModel ? ` · ${asset.cameraModel}` : ''}
                           </p>
                         </div>
-                      </div>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setPendingConfirm({ type: 'photo', asset })}
@@ -933,8 +1117,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             ) : null}
           </div>
 
-          {/* Upload Form bound to selected Calendar Date */}
-          <form onSubmit={handleUpload} className="space-y-4 rounded-2xl border p-4 sm:p-5"
+          {/* Upload Form bound to selected Calendar Date & Auto-Scanned Metadata */}
+          <form
+            onSubmit={handleUpload}
+            className="space-y-4 rounded-2xl border p-4 sm:p-5"
             style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -956,16 +1142,102 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                 multiple
                 accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"
                 required
-                onChange={(e) => setSelectedFiles(Array.from(e.target.files ?? []))}
+                onChange={(e) => void handleFileSelect(e.target.files)}
                 className="mt-1.5 block w-full text-xs"
               />
-              {selectedFiles.length > 0 ? (
-                <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {selectedFiles.length} file{selectedFiles.length === 1 ? '' : 's'} selected —
-                  automatically resized under 500 KB each.
-                </p>
-              ) : null}
             </div>
+
+            {/* Auto-Scanned Photo Metadata Cards (Click to Pick) */}
+            {scannedItems.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                  Auto-Scanned Metadata (click a photo to pick)
+                </p>
+                <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+                  {scannedItems.map((item) => {
+                    const isPicked = pickedItemId === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => applyScannedItemToForm(item)}
+                        aria-pressed={isPicked}
+                        className="flex w-full items-start gap-2.5 rounded-xl border p-2 text-left transition-colors"
+                        style={{
+                          borderColor: isPicked ? 'var(--accent)' : 'var(--border-subtle)',
+                          backgroundColor: isPicked
+                            ? 'color-mix(in srgb, var(--accent) 12%, var(--bg-surface))'
+                            : 'var(--bg-surface)',
+                        }}
+                      >
+                        {item.previewUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={item.previewUrl}
+                            alt={item.file.name}
+                            className="size-12 shrink-0 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex size-12 shrink-0 items-center justify-center rounded-lg"
+                            style={{ backgroundColor: 'var(--bg-elevated)' }}
+                          >
+                            <ImageIcon className="size-4" aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-0.5 text-[11px]">
+                          <p className="truncate text-xs font-semibold">{item.file.name}</p>
+                          <p style={{ color: 'var(--text-muted)' }}>
+                            Date: <strong>{item.autofilledDate}</strong>{' '}
+                            {item.dateStatus === 'exif'
+                              ? '(EXIF)'
+                              : item.dateStatus === 'filename'
+                                ? '(from filename)'
+                                : '(needs check)'}
+                          </p>
+                          {item.cameraModel || item.exposureSummary ? (
+                            <p className="truncate" style={{ color: 'var(--text-muted)' }}>
+                              <Camera className="mr-1 inline size-3" aria-hidden="true" />
+                              {[item.cameraModel, item.exposureSummary].filter(Boolean).join(' · ')}
+                            </p>
+                          ) : null}
+                          {item.latitude != null && item.longitude != null ? (
+                            <p className="truncate" style={{ color: 'var(--accent)' }}>
+                              <MapPin className="mr-1 inline size-3" aria-hidden="true" />
+                              GPS: {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
+                            </p>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Unknown or Today Date Warning & Confirmation */}
+            {needsDateReview && selectedCalendarDate === todayIso ? (
+              <div
+                role="alert"
+                className="space-y-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs"
+              >
+                <div className="flex items-start gap-2 font-semibold text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Photo date is unknown or showing today ({todayIso}). Autofilled — please tag
+                    the right date on the calendar or confirm below.
+                  </span>
+                </div>
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={dateConfirmed}
+                    onChange={(e) => setDateConfirmed(e.target.checked)}
+                  />
+                  <span>Confirm {selectedCalendarDate} is the right date for this photo</span>
+                </label>
+              </div>
+            ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -979,6 +1251,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                   onChange={(e) => {
                     const next = e.target.value;
                     setSelectedCalendarDate(next);
+                    setDateMode('calendar');
+                    setDateConfirmed(next !== todayIso);
                     if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
                       setCalYear(Number(next.slice(0, 4)));
                       setCalMonth(Number(next.slice(5, 7)));
@@ -1006,15 +1280,15 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                     backgroundColor: 'var(--bg-surface)',
                   }}
                 >
-                  <option value="calendar">Use selected calendar date</option>
-                  <option value="exif">Prefer photo EXIF date</option>
+                  <option value="exif">Use photo EXIF date (autofill fallback)</option>
+                  <option value="calendar">Pin to selected calendar date</option>
                 </select>
               </div>
             </div>
 
             <div>
               <label htmlFor="target-trip" className="block text-xs font-semibold">
-                Trip Folder
+                Trip Location
               </label>
               <select
                 id="target-trip"
@@ -1026,10 +1300,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                <option value="">Auto-match by date</option>
+                <option value="">Auto-match by location</option>
                 {state.trips?.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.title} ({t.startDate})
+                    {t.title}
                   </option>
                 ))}
               </select>
@@ -1073,7 +1347,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
             <button
               type="submit"
-              disabled={busy || selectedFiles.length === 0}
+              disabled={busy || scannedItems.length === 0}
               className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
               style={{
                 backgroundColor: 'var(--accent)',
@@ -1086,53 +1360,56 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         </div>
       </section>
 
-      {/* Folder File Manager + Create Trip Folder */}
+      {/* Trip Locations Manager + Create Trip Location */}
       <div className="grid gap-6 lg:grid-cols-[1.45fr_1fr]">
-        <section aria-labelledby="file-manager-heading" className="surface-card p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
+        <section aria-labelledby="trip-locations-heading" className="surface-card p-5 sm:p-6">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="flex items-center gap-2">
-              <FolderOpen className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-              <h2 id="file-manager-heading" className="text-lg font-bold">
-                Library File Manager
+              <MapPin className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              <h2 id="trip-locations-heading" className="text-lg font-bold">
+                Trip Locations
               </h2>
             </div>
 
             {/* Breadcrumbs */}
-            <nav aria-label="Folder breadcrumbs" className="flex flex-wrap items-center gap-1 text-xs">
+            <nav aria-label="Trip Location breadcrumbs" className="flex flex-wrap items-center gap-1 text-xs">
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTripFolderId(null);
-                  setActiveDateFolder(null);
+                  setActiveTripLocationId(null);
+                  setActiveDateGroup(null);
                 }}
                 className="rounded-md px-2 py-1 font-semibold hover:underline"
-                style={{ color: activeTripFolderId === null ? 'var(--accent)' : 'var(--text-muted)' }}
+                style={{
+                  color: activeTripLocationId === null ? 'var(--accent)' : 'var(--text-muted)',
+                }}
               >
-                Library
+                Trip Locations
               </button>
-              {activeTripFolder ? (
+              {activeTripLocation ? (
                 <>
                   <span style={{ color: 'var(--text-muted)' }}>/</span>
                   <button
                     type="button"
-                    onClick={() => setActiveDateFolder(null)}
+                    onClick={() => setActiveDateGroup(null)}
                     className="rounded-md px-2 py-1 font-semibold hover:underline"
                     style={{
-                      color: activeDateFolder === null ? 'var(--accent)' : 'var(--text-muted)',
+                      color: activeDateGroup === null ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
-                    {activeTripFolder.title}
+                    {activeTripLocation.title}
                   </button>
                 </>
               ) : null}
-              {activeTripFolderId === 'unassigned' ? (
+              {activeTripLocationId === 'unassigned' ? (
                 <>
                   <span style={{ color: 'var(--text-muted)' }}>/</span>
                   <button
                     type="button"
-                    onClick={() => setActiveDateFolder(null)}
+                    onClick={() => setActiveDateGroup(null)}
                     className="rounded-md px-2 py-1 font-semibold"
                     style={{ color: 'var(--accent)' }}
                   >
@@ -1140,27 +1417,27 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                   </button>
                 </>
               ) : null}
-              {activeDateFolder ? (
+              {activeDateGroup ? (
                 <>
                   <span style={{ color: 'var(--text-muted)' }}>/</span>
                   <span className="rounded-md px-2 py-1 font-semibold" style={{ color: 'var(--accent)' }}>
-                    {activeDateFolder}
+                    {activeDateGroup}
                   </span>
                 </>
               ) : null}
             </nav>
           </div>
 
-          {/* Folder Level 1: Trips */}
-          {activeTripFolderId === null ? (
+          {/* Level 1: Trip Locations */}
+          {activeTripLocationId === null ? (
             <div className="mt-4 space-y-2">
               {(state.trips?.length ?? 0) === 0 && (state.media?.length ?? 0) === 0 ? (
                 <div
                   className="rounded-xl border border-dashed p-8 text-center text-xs"
                   style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                 >
-                  Your library is empty. Create a trip folder or upload photos on any calendar date
-                  above.
+                  No Trip Locations yet. Create a Trip Location or upload photos on any calendar
+                  date above.
                 </div>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
@@ -1178,27 +1455,27 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         <button
                           type="button"
                           onClick={() => {
-                            setActiveTripFolderId(trip.id);
-                            setActiveDateFolder(null);
+                            setActiveTripLocationId(trip.id);
+                            setActiveDateGroup(null);
                           }}
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <Folder
-                            className="size-8 shrink-0"
+                          <MapPin
+                            className="size-7 shrink-0"
                             style={{ color: trip.accentColor || 'var(--accent)' }}
                             aria-hidden="true"
                           />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold">{trip.title}</p>
                             <p className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {trip.startDate} · {count} photo{count === 1 ? '' : 's'}
+                              {count} photo{count === 1 ? '' : 's'}
                             </p>
                           </div>
                         </button>
                         <button
                           type="button"
                           onClick={() => setPendingConfirm({ type: 'trip', trip })}
-                          aria-label={`Delete folder ${trip.title}`}
+                          aria-label={`Delete Trip Location ${trip.title}`}
                           className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-500/10 dark:text-red-400"
                         >
                           <Trash2 className="size-4" aria-hidden="true" />
@@ -1211,8 +1488,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveTripFolderId('unassigned');
-                        setActiveDateFolder(null);
+                        setActiveTripLocationId('unassigned');
+                        setActiveDateGroup(null);
                       }}
                       className="flex items-center gap-3 rounded-xl border p-3 text-left"
                       style={{
@@ -1220,7 +1497,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         backgroundColor: 'var(--bg-elevated)',
                       }}
                     >
-                      <Folder className="size-8 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                      <MapPin className="size-7 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
                       <div>
                         <p className="text-sm font-semibold">Unassigned Photos</p>
                         <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -1234,20 +1511,20 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             </div>
           ) : null}
 
-          {/* Folder Level 2: Dates inside Trip */}
-          {activeTripFolderId !== null && activeDateFolder === null ? (
+          {/* Level 2: Dates inside Trip Location */}
+          {activeTripLocationId !== null && activeDateGroup === null ? (
             <div className="mt-4 space-y-2">
-              {dateSubfolders.length === 0 ? (
+              {dateSubgroups.length === 0 ? (
                 <p className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  No photos in this folder yet.
+                  No photos in this Trip Location yet.
                 </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
-                  {dateSubfolders.map(([dateKey, items]) => (
+                  {dateSubgroups.map(([dateKey, items]) => (
                     <button
                       key={dateKey}
                       type="button"
-                      onClick={() => setActiveDateFolder(dateKey)}
+                      onClick={() => setActiveDateGroup(dateKey)}
                       className="flex items-center justify-between gap-3 rounded-xl border p-3 text-left"
                       style={{
                         borderColor: 'var(--border-subtle)',
@@ -1255,7 +1532,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                       }}
                     >
                       <div className="flex items-center gap-3">
-                        <Folder className="size-7 shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                        <CalendarDays className="size-6 shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
                         <div>
                           <p className="text-sm font-semibold">{dateKey}</p>
                           <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -1270,8 +1547,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             </div>
           ) : null}
 
-          {/* Folder Level 3: Photos inside Date Folder */}
-          {activeTripFolderId !== null && activeDateFolder !== null ? (
+          {/* Level 3: Photos inside Date */}
+          {activeTripLocationId !== null && activeDateGroup !== null ? (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {visibleFiles.map((asset) => (
                 <div
@@ -1282,7 +1559,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                     backgroundColor: 'var(--bg-elevated)',
                   }}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setInspectedAsset(asset)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
                     <div className="size-14 shrink-0 overflow-hidden rounded-lg">
                       <OptimizedPicture
                         avifUrl={asset.avifThumbUrl}
@@ -1299,7 +1580,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         {formatBytes(asset.compressedBytes)} · {asset.width}×{asset.height}
                       </p>
                     </div>
-                  </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setPendingConfirm({ type: 'photo', asset })}
@@ -1314,24 +1595,24 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           ) : null}
         </section>
 
-        {/* Create Trip Folder */}
-        <form onSubmit={handleCreateTrip} className="surface-card space-y-4 p-5 sm:p-6">
+        {/* Create Trip Location (location-wise only, no Start/End Date, Destination, or Region) */}
+        <form onSubmit={handleCreateTripLocation} className="surface-card space-y-4 p-5 sm:p-6">
           <div className="flex items-center gap-2">
-            <FolderPlus className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-            <h2 className="text-lg font-bold">New Trip Folder</h2>
+            <PlusCircle className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+            <h2 className="text-lg font-bold">New Trip Location</h2>
           </div>
 
           <div>
-            <label htmlFor="trip-title" className="block text-xs font-semibold">
-              Trip Title
+            <label htmlFor="trip-location-name" className="block text-xs font-semibold">
+              Trip Location Name
             </label>
             <input
-              id="trip-title"
+              id="trip-location-name"
               type="text"
               required
-              value={newTripTitle}
-              onChange={(e) => setNewTripTitle(e.target.value)}
-              placeholder="e.g. Ladakh Autumn Pass"
+              value={newLocationName}
+              onChange={(e) => setNewLocationName(e.target.value)}
+              placeholder="e.g. Spiti Valley or South Goa"
               className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
               style={{
                 borderColor: 'var(--border-subtle)',
@@ -1340,79 +1621,22 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="trip-dest" className="block text-xs font-semibold">
-                Destination
-              </label>
-              <input
-                id="trip-dest"
-                type="text"
-                required
-                value={newTripDest}
-                onChange={(e) => setNewTripDest(e.target.value)}
-                placeholder="Leh & Nubra, Ladakh"
-                className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              />
-            </div>
-            <div>
-              <label htmlFor="trip-region" className="block text-xs font-semibold">
-                Region
-              </label>
-              <input
-                id="trip-region"
-                type="text"
-                value={newTripRegion}
-                onChange={(e) => setNewTripRegion(e.target.value)}
-                placeholder="Himalayas"
-                className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="trip-start" className="block text-xs font-semibold">
-                Start Date
-              </label>
-              <input
-                id="trip-start"
-                type="date"
-                required
-                value={newTripStart}
-                onChange={(e) => setNewTripStart(e.target.value)}
-                className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              />
-            </div>
-            <div>
-              <label htmlFor="trip-end" className="block text-xs font-semibold">
-                End Date
-              </label>
-              <input
-                id="trip-end"
-                type="date"
-                required
-                value={newTripEnd}
-                onChange={(e) => setNewTripEnd(e.target.value)}
-                className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              />
-            </div>
+          <div>
+            <label htmlFor="trip-location-summary" className="block text-xs font-semibold">
+              Notes (optional)
+            </label>
+            <textarea
+              id="trip-location-summary"
+              rows={3}
+              value={newLocationSummary}
+              onChange={(e) => setNewLocationSummary(e.target.value)}
+              placeholder="Short description for this Trip Location..."
+              className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+              }}
+            />
           </div>
 
           <button
@@ -1424,10 +1648,91 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               color: 'var(--accent)',
             }}
           >
-            Create Folder
+            Create Trip Location
           </button>
         </form>
       </div>
+
+      {/* Uploaded Photo Metadata Inspector & Click-to-Pick Dialog */}
+      <dialog
+        ref={inspectDialogRef}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="journey-dialog"
+        aria-labelledby="inspect-photo-title"
+        onClose={() => setInspectedAsset(null)}
+        onClick={(e) => {
+          if (e.target === inspectDialogRef.current) {
+            setInspectedAsset(null);
+          }
+        }}
+      >
+        {inspectedAsset ? (
+          <div className="max-w-lg space-y-4 p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-4">
+              <h1 id="inspect-photo-title" className="truncate text-base font-bold">
+                {inspectedAsset.originalFilename}
+              </h1>
+              <button
+                type="button"
+                onClick={() => setInspectedAsset(null)}
+                aria-label="Close photo metadata"
+                className="inline-flex size-8 items-center justify-center rounded-full border"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-xl">
+              <OptimizedPicture
+                avifUrl={inspectedAsset.avifUrl}
+                webpUrl={inspectedAsset.webpUrl}
+                blurDataUrl={inspectedAsset.blurDataUrl}
+                width={inspectedAsset.width}
+                height={inspectedAsset.height}
+                alt={inspectedAsset.originalFilename}
+              />
+            </div>
+            <dl
+              className="grid grid-cols-2 gap-2 rounded-xl border p-3 text-xs"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+            >
+              <div>
+                <dt style={{ color: 'var(--text-muted)' }}>Calendar Date</dt>
+                <dd className="font-semibold">{inspectedAsset.calendarDate ?? 'Unknown'}</dd>
+              </div>
+              <div>
+                <dt style={{ color: 'var(--text-muted)' }}>Camera</dt>
+                <dd className="font-semibold">{inspectedAsset.cameraModel ?? 'Not recorded'}</dd>
+              </div>
+              <div>
+                <dt style={{ color: 'var(--text-muted)' }}>Coordinates</dt>
+                <dd className="font-semibold">
+                  {inspectedAsset.exifLat != null && inspectedAsset.exifLng != null
+                    ? `${inspectedAsset.exifLat}, ${inspectedAsset.exifLng}`
+                    : 'None'}
+                </dd>
+              </div>
+              <div>
+                <dt style={{ color: 'var(--text-muted)' }}>Stored Size</dt>
+                <dd className="font-semibold">{formatBytes(inspectedAsset.compressedBytes)}</dd>
+              </div>
+            </dl>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => pickMetadataFromUploadedAsset(inspectedAsset)}
+                className="rounded-xl px-4 py-2 text-xs font-semibold"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-contrast)',
+                }}
+              >
+                Pick Metadata for Upload
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </dialog>
 
       {/* Native accessible confirmation modal */}
       <dialog
@@ -1448,7 +1753,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               {pendingConfirm.type === 'photo'
                 ? 'Delete photo?'
                 : pendingConfirm.type === 'trip'
-                  ? 'Delete trip folder?'
+                  ? 'Delete Trip Location?'
                   : 'Clear entire database?'}
             </h1>
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
@@ -1456,7 +1761,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                 ? `This permanently deletes "${pendingConfirm.asset.originalFilename}" from the database and media storage.`
                 : pendingConfirm.type === 'trip'
                   ? `This permanently deletes "${pendingConfirm.trip.title}" along with all its moments and photos.`
-                  : 'This permanently deletes all trips, moments, places, and photos from your database and storage.'}
+                  : 'This permanently deletes all Trip Locations, moments, places, and photos from your database and storage.'}
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button

@@ -6,6 +6,8 @@ export interface ParsedPhotoMetadata {
   latitude: number | null;
   longitude: number | null;
   cameraModel: string | null;
+  make: string | null;
+  model: string | null;
 }
 
 export function formatCalendarDate(date: Date): string {
@@ -13,6 +15,19 @@ export function formatCalendarDate(date: Date): string {
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function extractDateFromFilename(filename: string): string | null {
+  const isoMatch = /(?:^|[^0-9])((?:19|20)\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/.exec(
+    filename,
+  );
+  if (!isoMatch) return null;
+  const candidate = `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const parsed = new Date(`${candidate}T12:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || formatCalendarDate(parsed) !== candidate) {
+    return null;
+  }
+  return candidate;
 }
 
 export function parseFallbackDate(fallbackDate?: string | null): {
@@ -83,8 +98,8 @@ export async function extractPhotoExif(
         ? Number(parsed.longitude.toFixed(6))
         : null;
 
-    const make = typeof parsed?.Make === 'string' ? parsed.Make.trim() : '';
-    const model = typeof parsed?.Model === 'string' ? parsed.Model.trim() : '';
+    const make = typeof parsed?.Make === 'string' ? parsed.Make.trim() : null;
+    const model = typeof parsed?.Model === 'string' ? parsed.Model.trim() : null;
     const cameraModel = [make, model].filter(Boolean).join(' ').trim() || null;
 
     return {
@@ -93,6 +108,8 @@ export async function extractPhotoExif(
       latitude: lat,
       longitude: lng,
       cameraModel,
+      make: make || null,
+      model: model || null,
     };
   } catch {
     if (fallbackDate) {
@@ -103,6 +120,8 @@ export async function extractPhotoExif(
         latitude: null,
         longitude: null,
         cameraModel: null,
+        make: null,
+        model: null,
       };
     }
     return {
@@ -111,6 +130,8 @@ export async function extractPhotoExif(
       latitude: null,
       longitude: null,
       cameraModel: null,
+      make: null,
+      model: null,
     };
   }
 }

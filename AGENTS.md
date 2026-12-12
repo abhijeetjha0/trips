@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Abhijit's Trip Journeys is a folder-organized travel photo library and calendar journal built on Next.js App Router, Drizzle ORM, Neon Postgres, and Vercel Blob. Visitors browse trips by folder hierarchy and calendar date; the owner (`abhijeetjha0@gmail.com`) manages uploads and database cleanup from `/admin`.
+Abhijit's Trip Journeys is a location-organized travel photo library and calendar journal built on Next.js App Router, Drizzle ORM, Neon Postgres, and Vercel Blob. Visitors browse Trip Locations and calendar dates; the owner (`abhijeetjha0@gmail.com`) manages uploads and database cleanup from `/admin`.
 
 ## Tech Stack
 
@@ -18,7 +18,7 @@ Abhijit's Trip Journeys is a folder-organized travel photo library and calendar 
 
 - Never commit secrets, hardcoded passcodes, or fake seed data. Production auth fails closed if `AUTH_SECRET` is missing.
 - Keep public viewer pages free of internal compression metrics, raw byte ratios, or optimization marketing copy; storage metrics belong strictly in `/admin`.
-- Every uploaded image variant served for display (`avifBuffer`, `webpBuffer`) must remain under 500 KB (`MAX_PHOTO_BYTES = 490_000`) and have EXIF/GPS metadata stripped from the encoded image file.
+- Every uploaded image variant served for display (`avifBuffer`, `webpBuffer`) must remain under 500 KB (`MAX_PHOTO_BYTES = 490_000`) while preserving photo EXIF metadata inside the compressed file.
 - Use native `<dialog>` elements with `showModal()` for modals and confirmations, and follow ESLint (`eslint.config.mjs`) and Prettier (`.prettierrc`) rules.
 - Run `npm run lint` and `npm test` after making changes.
 

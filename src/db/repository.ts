@@ -183,7 +183,7 @@ async function listPublishedTripsUncached(): Promise<TripRecord[]> {
   const all = await fetchAllEntities();
   return all.trips
     .filter((t) => t.isPublished)
-    .sort((a, b) => b.startDate.localeCompare(a.startDate))
+    .sort((a, b) => b.id - a.id)
     .map((trip) => {
       const tripMoments = all.moments.filter((m) => m.tripId === trip.id);
       const uniquePlaces = new Set(tripMoments.map((m) => m.placeId).filter(Boolean));
@@ -207,7 +207,7 @@ async function listLibraryFoldersUncached(): Promise<TripDetail[]> {
   const all = await fetchAllEntities();
   const published = all.trips
     .filter((t) => t.isPublished)
-    .sort((a, b) => b.startDate.localeCompare(a.startDate));
+    .sort((a, b) => b.id - a.id);
 
   return published.map((trip) => {
     const tripMomentsRaw = all.moments
@@ -356,6 +356,22 @@ export const getCalendarMonth = withJourneyCache(
   [CACHE_TAGS.calendar, CACHE_TAGS.trips],
 );
 
+export async function getLatestCalendarMonth(): Promise<{ year: number; month: number }> {
+  const all = await fetchAllEntities();
+  let latestDate = '';
+  for (const m of all.moments) {
+    if (m.calendarDate && m.calendarDate > latestDate) {
+      latestDate = m.calendarDate;
+    }
+  }
+  const fallback = new Date().toISOString().slice(0, 10);
+  const chosen = /^\d{4}-\d{2}/.test(latestDate) ? latestDate : fallback;
+  return {
+    year: Number(chosen.slice(0, 4)),
+    month: Number(chosen.slice(5, 7)),
+  };
+}
+
 async function listPlacesUncached(): Promise<PlaceRecord[]> {
   const all = await fetchAllEntities();
   return all.places.sort((a, b) => b.visitCount - a.visitCount);
@@ -416,7 +432,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
   ]);
 
   return {
-    trips: all.trips.sort((a, b) => b.startDate.localeCompare(a.startDate)),
+    trips: all.trips.sort((a, b) => b.id - a.id),
     moments: hydratedMoments.sort((a, b) => b.calendarDate.localeCompare(a.calendarDate)),
     media: all.media.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     syncRuns: all.syncRuns.sort((a, b) => b.ranAt.localeCompare(a.ranAt)),
@@ -632,29 +648,34 @@ export async function syncPendingMediaToCalendar(options?: {
         }
       }
 
+      const locationTitle =
+        options?.overridePlaceLabel?.trim() || place?.name || place?.city || 'General Trips';
       const matchingTrip =
         (options?.overrideTripId != null
           ? store.trips.find((t) => t.id === options.overrideTripId)
           : null) ??
         (target.tripId != null ? store.trips.find((t) => t.id === target.tripId) : null) ??
-        store.trips.find((t) => dateStr >= t.startDate && dateStr <= t.endDate) ??
+        store.trips.find((t) => t.title.toLowerCase() === locationTitle.toLowerCase()) ??
         null;
 
       let resolvedTrip = matchingTrip;
       if (!resolvedTrip) {
-        const monthLabel = dateStr.slice(0, 7);
-        const slug = `field-notes-${monthLabel}`;
+        const slugBase = locationTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        const slug = slugBase || `trip-location-${store.nextIds.trips}`;
         resolvedTrip = store.trips.find((t) => t.slug === slug) ?? null;
         if (!resolvedTrip) {
           resolvedTrip = {
             id: store.nextIds.trips++,
             slug,
-            title: `Field Notes · ${monthLabel}`,
-            summary: 'Calendar-grouped travel moments and photo memories.',
-            destination: place ? `${place.city}, ${place.country}` : 'Various Places',
-            region: 'Calendar',
-            startDate: dateStr,
-            endDate: dateStr,
+            title: locationTitle,
+            summary: `${locationTitle} photo collection.`,
+            destination: '',
+            region: '',
+            startDate: '',
+            endDate: '',
             coverAvifUrl: target.avifUrl,
             coverWebpUrl: target.webpUrl,
             coverBlurDataUrl: target.blurDataUrl,
@@ -665,21 +686,17 @@ export async function syncPendingMediaToCalendar(options?: {
           };
           store.trips.push(resolvedTrip);
         }
-      } else {
-        if (dateStr < resolvedTrip.startDate) resolvedTrip.startDate = dateStr;
-        if (dateStr > resolvedTrip.endDate) resolvedTrip.endDate = dateStr;
-        if (!resolvedTrip.coverAvifUrl) {
-          resolvedTrip.coverAvifUrl = target.avifUrl;
-          resolvedTrip.coverWebpUrl = target.webpUrl;
-          resolvedTrip.coverBlurDataUrl = target.blurDataUrl;
-          resolvedTrip.coverWidth = target.width;
-          resolvedTrip.coverHeight = target.height;
-        }
+      } else if (!resolvedTrip.coverAvifUrl) {
+        resolvedTrip.coverAvifUrl = target.avifUrl;
+        resolvedTrip.coverWebpUrl = target.webpUrl;
+        resolvedTrip.coverBlurDataUrl = target.blurDataUrl;
+        resolvedTrip.coverWidth = target.width;
+        resolvedTrip.coverHeight = target.height;
       }
 
       const placeLabel = place
         ? `${place.name}, ${place.city}`
-        : (options?.overridePlaceLabel?.trim() || resolvedTrip.destination);
+        : (options?.overridePlaceLabel?.trim() || resolvedTrip.title);
 
       let moment = store.moments.find(
         (m) =>
@@ -800,29 +817,38 @@ export async function syncPendingMediaToCalendar(options?: {
       }
     }
 
+    const locationTitle =
+      options?.overridePlaceLabel?.trim() ||
+      placeDisplay?.name ||
+      placeDisplay?.city ||
+      'General Trips';
+
     const currentTrips = await db.select().from(trips);
     let targetTrip =
       (options?.overrideTripId != null
         ? currentTrips.find((t) => t.id === options.overrideTripId)
         : undefined) ??
       (pending.tripId != null ? currentTrips.find((t) => t.id === pending.tripId) : undefined) ??
-      currentTrips.find((t) => dateStr >= t.startDate && dateStr <= t.endDate);
+      currentTrips.find((t) => t.title.toLowerCase() === locationTitle.toLowerCase());
 
     if (!targetTrip) {
-      const monthLabel = dateStr.slice(0, 7);
-      const slug = `field-notes-${monthLabel}`;
+      const slugBase = locationTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const slug = slugBase || `trip-location-${Date.now().toString(36)}`;
       targetTrip = currentTrips.find((t) => t.slug === slug);
       if (!targetTrip) {
         const [insertedTrip] = await db
           .insert(trips)
           .values({
             slug,
-            title: `Field Notes · ${monthLabel}`,
-            summary: 'Calendar-grouped travel moments and photo memories.',
-            destination: placeDisplay ? `${placeDisplay.city}, ${placeDisplay.country}` : 'Various Places',
-            region: 'Calendar',
-            startDate: dateStr,
-            endDate: dateStr,
+            title: locationTitle,
+            summary: `${locationTitle} photo collection.`,
+            destination: '',
+            region: '',
+            startDate: '',
+            endDate: '',
             coverAvifUrl: pending.avifUrl,
             coverWebpUrl: pending.webpUrl,
             coverBlurDataUrl: pending.blurDataUrl,
@@ -834,28 +860,18 @@ export async function syncPendingMediaToCalendar(options?: {
           .returning();
         targetTrip = insertedTrip;
       }
-    } else {
-      const needsDateUpdate = dateStr < targetTrip.startDate || dateStr > targetTrip.endDate;
-      const needsCoverUpdate = !targetTrip.coverAvifUrl;
-      if (needsDateUpdate || needsCoverUpdate) {
-        await db
-          .update(trips)
-          .set({
-            startDate: dateStr < targetTrip.startDate ? dateStr : targetTrip.startDate,
-            endDate: dateStr > targetTrip.endDate ? dateStr : targetTrip.endDate,
-            ...(needsCoverUpdate
-              ? {
-                  coverAvifUrl: pending.avifUrl,
-                  coverWebpUrl: pending.webpUrl,
-                  coverBlurDataUrl: pending.blurDataUrl,
-                  coverWidth: pending.width,
-                  coverHeight: pending.height,
-                }
-              : {}),
-            updatedAt: new Date(),
-          })
-          .where(eq(trips.id, targetTrip.id));
-      }
+    } else if (!targetTrip.coverAvifUrl) {
+      await db
+        .update(trips)
+        .set({
+          coverAvifUrl: pending.avifUrl,
+          coverWebpUrl: pending.webpUrl,
+          coverBlurDataUrl: pending.blurDataUrl,
+          coverWidth: pending.width,
+          coverHeight: pending.height,
+          updatedAt: new Date(),
+        })
+        .where(eq(trips.id, targetTrip.id));
     }
 
     const existingMoments = await db
@@ -869,7 +885,7 @@ export async function syncPendingMediaToCalendar(options?: {
     if (!targetMoment) {
       const placeLabel = placeDisplay
         ? `${placeDisplay.name}, ${placeDisplay.city}`
-        : (options?.overridePlaceLabel?.trim() || targetTrip.destination);
+        : (options?.overridePlaceLabel?.trim() || targetTrip.title);
 
       const [insertedMoment] = await db
         .insert(moments)

@@ -3,7 +3,11 @@ import { jsonError, jsonOk } from '@/lib/api/responses';
 import { isAdminAuthenticated } from '@/lib/auth/admin';
 import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
 import { compressTripPhoto, isSupportedImageMagicBytes } from '@/lib/media/compress';
-import { extractPhotoExif, parseFallbackDate } from '@/lib/media/exif';
+import {
+  extractDateFromFilename,
+  extractPhotoExif,
+  parseFallbackDate,
+} from '@/lib/media/exif';
 import { storeCompressedMediaVariants } from '@/lib/media/storage';
 
 const MAX_UPLOAD_BYTES = 4_200_000; // Safe margin beneath Vercel Hobby 4.5MB payload limit
@@ -58,23 +62,43 @@ export async function POST(request: Request) {
   const autoSync = formData.get('autoSync')?.toString() !== 'false';
 
   const clientExifDate = formData.get('exifDate')?.toString() ?? null;
+  const clientExifCapturedAt = formData.get('exifCapturedAt')?.toString() ?? null;
   const clientExifLat = parseFiniteCoord(formData.get('exifLat')?.toString(), -90, 90);
   const clientExifLng = parseFiniteCoord(formData.get('exifLng')?.toString(), -180, 180);
   const clientCamera = formData.get('exifCamera')?.toString().trim() || null;
+  const clientMake = formData.get('exifMake')?.toString().trim() || null;
+  const clientModel = formData.get('exifModel')?.toString().trim() || null;
 
-  const serverExif = await extractPhotoExif(inputBuffer, fallbackDate);
+  const serverExif = await extractPhotoExif(inputBuffer, null);
+  const filenameDate = extractDateFromFilename(filename);
 
   const chosenDateInput =
     dateMode === 'calendar' && fallbackDate && /^\d{4}-\d{2}-\d{2}/.test(fallbackDate)
       ? fallbackDate
-      : (serverExif.calendarDate ?? clientExifDate ?? fallbackDate);
+      : (serverExif.calendarDate ?? clientExifDate ?? filenameDate ?? fallbackDate);
 
   const resolvedDates = parseFallbackDate(chosenDateInput);
+  const resolvedCapturedAt =
+    dateMode === 'exif' && (serverExif.capturedAt || clientExifCapturedAt)
+      ? (serverExif.capturedAt ?? clientExifCapturedAt ?? resolvedDates.capturedAt)
+      : resolvedDates.capturedAt;
+
   const resolvedLat = serverExif.latitude ?? clientExifLat;
   const resolvedLng = serverExif.longitude ?? clientExifLng;
   const resolvedCamera = serverExif.cameraModel ?? clientCamera;
+  const resolvedMake = serverExif.make ?? clientMake;
+  const resolvedModel = serverExif.model ?? clientModel;
 
-  const compressed = await compressTripPhoto(inputBuffer);
+  const compressed = await compressTripPhoto(inputBuffer, {
+    capturedAt: resolvedCapturedAt,
+    cameraModel: resolvedCamera,
+    make: resolvedMake,
+    model: resolvedModel,
+    latitude: resolvedLat,
+    longitude: resolvedLng,
+    description: placeLabel?.trim() || story?.trim() || null,
+  });
+
   const stored = await storeCompressedMediaVariants({
     filename,
     avifBuffer: compressed.avifBuffer,
@@ -101,10 +125,7 @@ export async function POST(request: Request) {
     height: compressed.height,
     originalBytes: effectiveOriginalBytes,
     compressedBytes: compressed.compressedBytes,
-    capturedAt:
-      dateMode === 'exif' && serverExif.capturedAt
-        ? serverExif.capturedAt
-        : resolvedDates.capturedAt,
+    capturedAt: resolvedCapturedAt,
     calendarDate: resolvedDates.calendarDate,
     exifLat: resolvedLat,
     exifLng: resolvedLng,

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import exifr from 'exifr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminClient } from '../admin/AdminClient';
 import { SiteHeader } from '../ui/SiteHeader';
@@ -13,9 +14,7 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('exifr', () => ({
   default: {
-    parse: vi.fn().mockResolvedValue({
-      DateTimeOriginal: new Date('2026-12-10T10:00:00Z'),
-    }),
+    parse: vi.fn(),
   },
 }));
 
@@ -28,6 +27,13 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
     });
     HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
       this.removeAttribute('open');
+    });
+    vi.mocked(exifr.parse).mockResolvedValue({
+      DateTimeOriginal: new Date('2026-10-12T06:45:00Z'),
+      Make: 'Fujifilm',
+      Model: 'X-T5',
+      latitude: 32.2977,
+      longitude: 78.0124,
     });
   });
 
@@ -74,7 +80,7 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
     runWithViewTransition(() => {});
   });
 
-  it('handles AdminClient Google/AccessKey login, calendar photo upload, folder browsing, delete modals, and sign out', async () => {
+  it('auto-scans photo metadata, prompts on unknown/today dates, handles Trip Locations and deletes', async () => {
     const unlockedPayload = {
       authenticated: true,
       googleEnabled: true,
@@ -85,12 +91,12 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
         {
           id: 1,
           slug: 'spiti',
-          title: 'Spiti',
+          title: 'Spiti Valley',
           summary: 'Cold desert',
-          destination: 'Kaza',
-          region: 'Himalayas',
-          startDate: '2026-12-10',
-          endDate: '2026-12-16',
+          destination: '',
+          region: '',
+          startDate: '',
+          endDate: '',
           coverAvifUrl: '/uploads/spiti.avif',
           coverWebpUrl: '/uploads/spiti.webp',
           coverBlurDataUrl: 'data:image/webp;base64,AA==',
@@ -115,13 +121,13 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
           height: 800,
           originalBytes: 3_000_000,
           compressedBytes: 60_000,
-          capturedAt: '2026-12-10T06:45:00Z',
-          calendarDate: '2026-12-10',
-          exifLat: null,
-          exifLng: null,
-          cameraModel: 'X-T5',
+          capturedAt: '2026-10-12T06:45:00Z',
+          calendarDate: '2026-10-12',
+          exifLat: 32.2977,
+          exifLng: 78.0124,
+          cameraModel: 'Fujifilm X-T5',
           syncStatus: 'synced' as const,
-          createdAt: '2026-12-10T06:45:00Z',
+          createdAt: '2026-10-12T06:45:00Z',
         },
       ],
       photoStats: { totalPhotos: 1, totalPhotoBytes: 60_000 },
@@ -148,11 +154,6 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       />,
     );
 
-    expect(screen.getByRole('link', { name: /Sign in with Google/ })).toHaveAttribute(
-      'href',
-      '/api/admin/auth/google',
-    );
-
     fireEvent.change(screen.getByLabelText('Admin Access Key'), { target: { value: 'bad' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Access Key' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Invalid'));
@@ -161,26 +162,46 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Access Key' }));
     await waitFor(() => expect(screen.getByText('Trip Library Admin')).toBeInTheDocument());
 
-    // Admin storage stats & no "Recent Compressed Assets"
-    expect(screen.getByText('1.00 MB / 512.00 MB')).toBeInTheDocument();
-    expect(screen.queryByText('Recent Compressed Assets')).not.toBeInTheDocument();
+    // Ensure no Start Date, End Date, Destination, Region, or Folder wording exists
+    expect(screen.queryByLabelText(/Start Date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/End Date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Destination/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Region/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Folder/i)).not.toBeInTheDocument();
 
-    // Select a calendar date and upload a photo
+    // 1) Selecting a photo with unknown EXIF date prompts admin & autofills
+    vi.mocked(exifr.parse).mockResolvedValueOnce({});
+    const fileInput = screen.getByLabelText(/Select Photos/);
+    const unknownDateFile = new File([new Uint8Array([1, 2, 3])], 'mystery.jpg', {
+      type: 'image/jpeg',
+    });
+    fireEvent.change(fileInput, { target: { files: [unknownDateFile] } });
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(/Photo date is unknown or showing today/),
+    );
+
+    // 2) Selecting a photo with EXIF metadata auto-scans and allows click-to-pick
+    const exifFile = new File([new Uint8Array([1, 2, 3])], 'road.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [exifFile] } });
+
+    await waitFor(() => expect(screen.getByText('road.jpg')).toBeInTheDocument());
+    expect(screen.getAllByText(/Fujifilm X-T5/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/32\.2977, 78\.0124/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /road\.jpg/ }));
+
     fetchMock
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ photoBytes: 42_000 }), { status: 201 }),
       )
       .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }));
 
-    fireEvent.change(screen.getByLabelText('Calendar Date'), { target: { value: '2026-12-10' } });
-    const fileInput = screen.getByLabelText(/Select Photos/);
-    const file = new File([new Uint8Array([1, 2, 3])], 'road.jpg', { type: 'image/jpeg' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
     fireEvent.submit(fileInput.closest('form')!);
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('with metadata preserved'),
+    );
 
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('under 500 KB'));
-
-    // Browse folder -> date -> delete photo via confirmation modal
+    // Browse Trip Location -> Date -> click photo to pick metadata or delete
     fetchMock
       .mockResolvedValueOnce(new Response(JSON.stringify({ deleted: true }), { status: 200 }))
       .mockResolvedValueOnce(
@@ -194,8 +215,8 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
         ),
       );
 
-    fireEvent.click(screen.getByRole('button', { name: /Spiti.*1 photo/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^2026-12-10/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Spiti Valley.*1 photo/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^2026-10-12/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete spiti.jpg' })[0]);
     expect(screen.getByText('Delete photo?')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }));
@@ -204,24 +225,21 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Deleted spiti.jpg'),
     );
 
-    // Sync, create trip folder, and sign out
+    // Create new Trip Location (location-wise only) & sign out
     fetchMock
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ summary: { notes: 'Calendar synced.' } }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ trip: { id: 2 } }), { status: 201 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: false }), { status: 200 }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sync Pending Dates' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Calendar synced.'));
-
-    fireEvent.change(screen.getByLabelText('Trip Title'), { target: { value: 'Ladakh Loop' } });
-    fireEvent.change(screen.getByLabelText('Destination'), { target: { value: 'Leh' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Folder' }));
+    fireEvent.change(screen.getByLabelText('Trip Location Name'), {
+      target: { value: 'Ladakh Valley' },
+    });
+    fireEvent.change(screen.getByLabelText('Notes (optional)'), {
+      target: { value: 'High mountain passes' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Trip Location' }));
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Created new trip folder.'),
+      expect(screen.getByRole('status')).toHaveTextContent('Created new Trip Location.'),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));

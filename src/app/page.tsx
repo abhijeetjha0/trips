@@ -1,25 +1,17 @@
+import { getLatestCalendarMonth, getCalendarMonth, listLibraryFolders, listPlaces, listPublishedTrips } from '@/db/repository';
 import { JourneyShowcaseClient } from '@/components/journeys/JourneyShowcaseClient';
-import {
-  getCalendarMonth,
-  listLibraryFolders,
-  listPlaces,
-  listPublishedTrips,
-} from '@/db/repository';
 
 export const revalidate = 300;
 
 export default async function HomePage() {
-  const [trips, folders, places] = await Promise.all([
+  const [trips, folders, places, latestMonth] = await Promise.all([
     listPublishedTrips(),
     listLibraryFolders(),
     listPlaces(),
+    getLatestCalendarMonth(),
   ]);
 
-  const latestStart = trips[0]?.startDate ?? new Date().toISOString().slice(0, 10);
-  const initialYear = Number(latestStart.slice(0, 4));
-  const initialMonth = Number(latestStart.slice(5, 7));
-
-  const initialCalendar = await getCalendarMonth(initialYear, initialMonth);
+  const initialCalendar = await getCalendarMonth(latestMonth.year, latestMonth.month);
 
   return (
     <JourneyShowcaseClient

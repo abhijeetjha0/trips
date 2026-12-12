@@ -112,7 +112,7 @@ describe('API route handlers', () => {
     const badPost = await postTrip(
       new Request('http://localhost/api/trips', {
         method: 'POST',
-        body: JSON.stringify({ title: 'Incomplete' }),
+        body: JSON.stringify({ title: '   ' }),
       }),
     );
     expect(badPost.status).toBe(400);
@@ -122,9 +122,7 @@ describe('API route handlers', () => {
         method: 'POST',
         body: JSON.stringify({
           title: 'Sikkim Ridge',
-          destination: 'Gangtok, Sikkim',
-          startDate: '2026-07-01',
-          endDate: '2026-07-05',
+          summary: 'Mountain passes',
         }),
       }),
     );

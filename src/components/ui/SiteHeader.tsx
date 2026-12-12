@@ -36,7 +36,7 @@ export function SiteHeader() {
 
         <nav aria-label="Primary navigation" className="hidden items-center gap-5 text-sm md:flex">
           <TransitionLink href="/" className="font-medium hover:underline">
-            Folders
+            Trip Locations
           </TransitionLink>
           <Link href="/#calendar" className="font-medium hover:underline">
             Calendar
@@ -93,7 +93,7 @@ export function SiteHeader() {
               onClick={() => setMobileOpen(false)}
               className="rounded-lg px-2 py-2 font-medium"
             >
-              Trip Folders
+              Trip Locations
             </TransitionLink>
             <Link
               href="/#calendar"

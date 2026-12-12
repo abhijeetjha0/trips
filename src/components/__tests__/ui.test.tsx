@@ -27,12 +27,12 @@ const sampleTrips: TripRecord[] = [
   {
     id: 1,
     slug: 'south-goa-coastal-drift',
-    title: 'South Goa Coastal Drift',
+    title: 'South Goa',
     summary: 'Laterite cliffs and quiet coves.',
-    destination: 'Palolem, Goa',
-    region: 'Konkan Coast',
-    startDate: '2026-12-04',
-    endDate: '2026-12-07',
+    destination: '',
+    region: '',
+    startDate: '',
+    endDate: '',
     coverAvifUrl: '/uploads/goa.avif',
     coverWebpUrl: '/uploads/goa.webp',
     coverBlurDataUrl: 'data:image/webp;base64,AA==',
@@ -63,7 +63,7 @@ const sampleCalendar: CalendarMonthResponse = {
         {
           id: 1,
           slug: 'south-goa-coastal-drift',
-          title: 'South Goa Coastal Drift',
+          title: 'South Goa',
           accentColor: '#0369a1',
         },
       ],
@@ -113,7 +113,7 @@ const sampleCalendar: CalendarMonthResponse = {
   },
 };
 
-const sampleFolders: TripDetail[] = [
+const sampleLocations: TripDetail[] = [
   {
     ...sampleTrips[0],
     places: samplePlaces,
@@ -179,7 +179,7 @@ describe('UI components', () => {
     await waitFor(() => expect(screen.getByText('November 2026')).toBeInTheDocument());
   });
 
-  it('navigates folder explorer, breadcrumbs, view modes, and filters in JourneyShowcaseClient', () => {
+  it('navigates Trip Location explorer, breadcrumbs, view modes, and filters without folder/region labels', () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     });
@@ -190,19 +190,21 @@ describe('UI components', () => {
     render(
       <JourneyShowcaseClient
         trips={sampleTrips}
-        folders={sampleFolders}
+        folders={sampleLocations}
         places={samplePlaces}
         initialCalendar={sampleCalendar}
       />,
     );
 
-    // Toggle list/grid view
-    fireEvent.click(screen.getByRole('button', { name: 'Folder list view' }));
-    expect(screen.getByText('View Story →')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Folder grid view' }));
+    expect(screen.queryByText(/Folder/i)).not.toBeInTheDocument();
 
-    // Browse inside Trip Folder -> Date Subfolder -> Photo preview dialog
-    fireEvent.click(screen.getByRole('button', { name: 'Browse Folder' }));
+    // Toggle list/grid view
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getByText('View Story →')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+
+    // Browse inside Trip Location -> Date -> Photo preview dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Browse Location' }));
     fireEvent.click(screen.getByRole('button', { name: /2026-12-05.*1 photo/ }));
     expect(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ }));
@@ -210,16 +212,14 @@ describe('UI components', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close photo preview' }));
 
     // Return to root via breadcrumb & test filters
-    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
-    fireEvent.click(screen.getByRole('button', { name: /Palolem Cove · Canacona/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Konkan Coast' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trip Locations' }));
 
-    const input = screen.getByPlaceholderText('Filter place or title...');
+    const input = screen.getByPlaceholderText('Filter Trip Locations...');
     fireEvent.change(input, { target: { value: 'Antarctica' } });
-    expect(screen.getByText(/No trips matched/)).toBeInTheDocument();
+    expect(screen.getByText(/No Trip Locations matched/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
-    expect(screen.getByText(/All Trip Journeys \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Trip Locations \(1\)/)).toBeInTheDocument();
   });
 
   it('renders TripDetailClient moments without compression metrics and opens lightbox dialog', () => {
@@ -230,10 +230,10 @@ describe('UI components', () => {
       this.removeAttribute('open');
     });
 
-    render(<TripDetailClient trip={sampleFolders[0]} />);
+    render(<TripDetailClient trip={sampleLocations[0]} />);
     expect(screen.getByText('Low Tide Kayak')).toBeInTheDocument();
     expect(screen.queryByText(/AVIF/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/97%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Folder/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ }));
     expect(screen.getByRole('button', { name: 'Close photo preview' })).toBeInTheDocument();

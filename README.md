@@ -4,13 +4,13 @@ A personal, folder-organized travel photo library and calendar journal built wit
 
 ## Features
 
-- **Folder-Style Trip Library (`/`, `/trips/[slug]`)**: Browse journeys in a Finder/Drive-inspired folder explorer (`Library / Trip Folder / YYYY-MM-DD / Photos`) with grid/list toggle, region filters, search, and native `<dialog>` lightbox previews.
+- **Location-Wise Trip Explorer (`/`, `/trips/[slug]`)**: Browse journeys organized by **Trip Location** (`Trip Locations / Location Name / YYYY-MM-DD / Photos`) with grid/list toggle, search, and native `<dialog>` photo previews.
 - **Interactive Calendar View**: Explore trips and daily moments by month and day, automatically grouped from photo capture dates and locations.
 - **Secured Admin Panel (`/admin`)**:
   - **Google Sign-In (OIDC + PKCE)** locked exclusively to `abhijeetjha0@gmail.com` (verified via RS256 Google JWKS signature, nonce, state, and email allowlist).
-  - **Add Photo by Calendar**: Pick any calendar date to upload single or multiple photos directly onto that date, or use EXIF capture dates.
-  - **Automatic Under-500 KB Sizing**: Uploaded images are validated via magic bytes, EXIF-stripped on output, and encoded under 500 KB each.
-  - **Storage Telemetry & DB Cleanup**: View photo count, total photo size, and live DB / media storage usage against free-tier limits (`512 MB` Neon Postgres / `1 GB` Vercel Blob), with delete controls for individual photos, trip folders, or clearing all library data.
+  - **Auto-Scanned Photo Metadata & Click-to-Pick**: Selecting photos automatically scans EXIF date, GPS, and camera metadata; clicking a photo picks its metadata into the upload form. If a photo's date is unknown or showing today, the panel autofills a best-guess date and asks the admin to tag or confirm the right date.
+  - **Automatic Under-500 KB Sizing with Preserved Metadata**: Uploaded images are validated via magic bytes, encoded under 500 KB each, and preserve EXIF metadata inside the compressed image files.
+  - **Storage Telemetry & DB Cleanup**: View photo count, total photo size, and live DB / media storage usage against free-tier limits (`512 MB` Neon Postgres / `1 GB` Vercel Blob), with delete controls for individual photos, Trip Locations, or clearing all library data.
 
 ## Tech Stack
 

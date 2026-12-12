@@ -30,7 +30,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
           style={{ color: 'var(--accent)' }}
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
-          Back to Trip Folders &amp; Calendar
+          Back to Trip Locations &amp; Calendar
         </TransitionLink>
       </div>
 
@@ -43,7 +43,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               blurDataUrl={trip.coverBlurDataUrl}
               width={trip.coverWidth}
               height={trip.coverHeight}
-              alt={`${trip.title} — ${trip.destination}`}
+              alt={trip.title}
               accentColor={trip.accentColor}
               priority
             />
@@ -53,12 +53,12 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className="rounded-full px-3 py-1 text-xs font-semibold text-white"
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-white"
                   style={{ backgroundColor: trip.accentColor }}
                 >
-                  {trip.region}
+                  <MapPin className="size-3.5" aria-hidden="true" />
+                  Trip Location
                 </span>
-                <DatePill startDate={trip.startDate} endDate={trip.endDate} />
               </div>
 
               <h1
@@ -72,8 +72,6 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               <p className="text-sm sm:text-base" style={{ color: 'var(--text-muted)' }}>
                 {trip.summary}
               </p>
-
-              <PlaceBadge label={trip.destination} />
             </div>
 
             <dl
@@ -143,7 +141,7 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
             className="surface-card p-6 text-center text-sm"
             style={{ color: 'var(--text-muted)' }}
           >
-            No moments added to this trip folder yet.
+            No moments added to this Trip Location yet.
           </div>
         ) : (
           <ol className="space-y-4">
