@@ -12,6 +12,7 @@ const cspDirectives = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self' https://accounts.google.com",
+  "frame-src 'self' https://www.google.com",
   "frame-ancestors 'none'",
   ...(isProd ? ['upgrade-insecure-requests'] : []),
 ].join('; ');

@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Lock,
   LogOut,
+  Map as MapIcon,
   MapPin,
   PlusCircle,
   RefreshCw,
@@ -24,6 +25,8 @@ import {
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { DatePill } from '@/components/ui/Badges';
 import { OptimizedPicture } from '@/components/ui/OptimizedPicture';
+import { GoogleMyMapEmbed } from '@/components/journeys/GoogleMyMapEmbed';
+import { normalizeGoogleMyMapsUrl } from '@/lib/maps/mymaps';
 import { extractDateFromFilename } from '@/lib/media/exif';
 import type {
   AdminOverviewData,
@@ -303,6 +306,17 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
   // New Trip Location state (no Start/End Date, no Destination/Region)
   const [newLocationName, setNewLocationName] = useState('');
   const [newLocationSummary, setNewLocationSummary] = useState('');
+  const [newLocationMapUrl, setNewLocationMapUrl] = useState('');
+  const [newLocationMapError, setNewLocationMapError] = useState<string | null>(null);
+  const newLocationMapInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Edit Trip Location Google My Maps modal state
+  const [editingMapTrip, setEditingMapTrip] = useState<TripRecord | null>(null);
+  const [editMapUrl, setEditMapUrl] = useState('');
+  const [editMapError, setEditMapError] = useState<string | null>(null);
+  const [savingMap, setSavingMap] = useState(false);
+  const mapDialogRef = useRef<HTMLDialogElement | null>(null);
+  const editMapInputRef = useRef<HTMLInputElement | null>(null);
 
   // Trip Location navigation state
   const [activeTripLocationId, setActiveTripLocationId] = useState<number | 'unassigned' | null>(
@@ -337,6 +351,16 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       dialog.close();
     }
   }, [inspectedAsset]);
+
+  useEffect(() => {
+    const dialog = mapDialogRef.current;
+    if (!dialog) return;
+    if (editingMapTrip) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [editingMapTrip]);
 
   useEffect(() => {
     const onAuthChanged = (event: Event) => {
@@ -491,10 +515,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         const form = new FormData();
         form.append('file', uploadFile);
         form.append('clientOriginalBytes', String(item.file.size));
-        form.append(
-          'fallbackDate',
-          dateEditedByAdmin ? selectedCalendarDate : item.autofilledDate,
-        );
+        form.append('fallbackDate', dateEditedByAdmin ? selectedCalendarDate : item.autofilledDate);
         form.append('dateMode', dateEditedByAdmin ? 'calendar' : 'exif');
         if (item.scannedDate) form.append('exifDate', item.scannedDate);
         if (item.capturedAt) form.append('exifCapturedAt', item.capturedAt);
@@ -568,6 +589,19 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
   const handleCreateTripLocation = async (e: FormEvent) => {
     e.preventDefault();
+    setNewLocationMapError(null);
+
+    let normalizedMapUrl: string | null = null;
+    if (newLocationMapUrl.trim()) {
+      const parsedMap = normalizeGoogleMyMapsUrl(newLocationMapUrl);
+      if (!parsedMap.ok) {
+        setNewLocationMapError(parsedMap.error);
+        newLocationMapInputRef.current?.focus();
+        return;
+      }
+      normalizedMapUrl = parsedMap.url;
+    }
+
     setCreatingLocation(true);
     setStatusMessage(null);
     try {
@@ -577,6 +611,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         body: JSON.stringify({
           title: newLocationName,
           summary: newLocationSummary,
+          myMapUrl: normalizedMapUrl,
         }),
       });
       if (!res.ok) {
@@ -586,10 +621,88 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       }
       setNewLocationName('');
       setNewLocationSummary('');
+      setNewLocationMapUrl('');
       setStatusMessage('Created new Trip Location.');
       await refreshOverview();
+    } catch {
+      setStatusMessage('Network error while creating Trip Location.');
     } finally {
       setCreatingLocation(false);
+    }
+  };
+
+  const openMapDialog = (trip: TripRecord) => {
+    setEditingMapTrip(trip);
+    setEditMapUrl(trip.myMapUrl ?? '');
+    setEditMapError(null);
+  };
+
+  const handleSaveTripMap = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingMapTrip) return;
+
+    const parsed = normalizeGoogleMyMapsUrl(editMapUrl);
+    if (!parsed.ok) {
+      setEditMapError(parsed.error);
+      editMapInputRef.current?.focus();
+      return;
+    }
+
+    const targetTripId = editingMapTrip.id;
+    const targetTitle = editingMapTrip.title;
+    setSavingMap(true);
+    setEditMapError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch(`/api/admin/trips/${targetTripId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ myMapUrl: parsed.url }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setEditMapError(err.error ?? 'Could not save Google My Maps URL.');
+        return;
+      }
+      setEditingMapTrip((prev) => (prev?.id === targetTripId ? null : prev));
+      setStatusMessage(
+        parsed.url
+          ? `Embedded Google My Map for "${targetTitle}".`
+          : `Removed Google My Map from "${targetTitle}".`,
+      );
+      await refreshOverview();
+    } catch {
+      setEditMapError('Network error while saving Google My Maps URL.');
+    } finally {
+      setSavingMap(false);
+    }
+  };
+
+  const handleRemoveTripMap = async () => {
+    if (!editingMapTrip) return;
+    const targetTripId = editingMapTrip.id;
+    const targetTitle = editingMapTrip.title;
+    setSavingMap(true);
+    setEditMapError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch(`/api/admin/trips/${targetTripId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ myMapUrl: null }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setEditMapError(err.error ?? 'Could not remove Google My Maps URL.');
+        return;
+      }
+      setEditingMapTrip((prev) => (prev?.id === targetTripId ? null : prev));
+      setStatusMessage(`Removed Google My Map from "${targetTitle}".`);
+      await refreshOverview();
+    } catch {
+      setEditMapError('Network error while removing Google My Maps URL.');
+    } finally {
+      setSavingMap(false);
     }
   };
 
@@ -634,7 +747,9 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
         }
         setActiveTripLocationId(null);
         setActiveDateGroup(null);
-        setStatusMessage('Cleared all Trip Locations, moments, places, and photos from the database.');
+        setStatusMessage(
+          'Cleared all Trip Locations, moments, places, and photos from the database.',
+        );
       }
       await refreshOverview();
     } finally {
@@ -1125,7 +1240,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         </div>
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold">{asset.originalFilename}</p>
-                          <p className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          <p
+                            className="truncate text-[11px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
                             {formatBytes(asset.compressedBytes)}
                             {asset.cameraModel ? ` · ${asset.cameraModel}` : ''}
                           </p>
@@ -1154,7 +1272,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <UploadCloud className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <UploadCloud
+                  className="size-5"
+                  style={{ color: 'var(--accent)' }}
+                  aria-hidden="true"
+                />
                 <h3 className="text-base font-bold">Upload Photos</h3>
               </div>
               <DatePill startDate={selectedCalendarDate} />
@@ -1179,7 +1301,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             {/* Auto-Scanned Photo Metadata Cards (Click to Pick) */}
             {scannedItems.length > 0 ? (
               <div className="space-y-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-wide"
+                  style={{ color: 'var(--text-muted)' }}
+                >
                   Auto-Scanned Metadata (click a photo to pick)
                 </p>
                 <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
@@ -1253,8 +1378,8 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                 <div className="flex items-start gap-2 font-semibold text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                   <span>
-                    Photo date is unknown or showing today ({todayIso}). Autofilled — please tag
-                    the right date on the calendar or confirm below.
+                    Photo date is unknown or showing today ({todayIso}). Autofilled — please tag the
+                    right date on the calendar or confirm below.
                   </span>
                 </div>
                 <label className="flex items-center gap-2 font-medium">
@@ -1386,7 +1511,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             </div>
 
             {/* Breadcrumbs */}
-            <nav aria-label="Trip Location breadcrumbs" className="flex flex-wrap items-center gap-1 text-xs">
+            <nav
+              aria-label="Trip Location breadcrumbs"
+              className="flex flex-wrap items-center gap-1 text-xs"
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -1431,7 +1559,10 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               {activeDateGroup ? (
                 <>
                   <span style={{ color: 'var(--text-muted)' }}>/</span>
-                  <span className="rounded-md px-2 py-1 font-semibold" style={{ color: 'var(--accent)' }}>
+                  <span
+                    className="rounded-md px-2 py-1 font-semibold"
+                    style={{ color: 'var(--accent)' }}
+                  >
                     {activeDateGroup}
                   </span>
                 </>
@@ -1478,19 +1609,37 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                           />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold">{trip.title}</p>
-                            <p className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            <p
+                              className="truncate text-[11px]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
                               {count} photo{count === 1 ? '' : 's'}
+                              {trip.myMapUrl ? ' · Map embedded' : ''}
                             </p>
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingConfirm({ type: 'trip', trip })}
-                          aria-label={`Delete Trip Location ${trip.title}`}
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-500/10 dark:text-red-400"
-                        >
-                          <Trash2 className="size-4" aria-hidden="true" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openMapDialog(trip)}
+                            aria-label={`Edit Google My Map for ${trip.title}`}
+                            title={trip.myMapUrl ? 'Edit Google My Map' : 'Embed Google My Map'}
+                            className="inline-flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                            style={{
+                              color: trip.myMapUrl ? 'var(--accent)' : 'var(--text-muted)',
+                            }}
+                          >
+                            <MapIcon className="size-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingConfirm({ type: 'trip', trip })}
+                            aria-label={`Delete Trip Location ${trip.title}`}
+                            className="inline-flex size-8 items-center justify-center rounded-lg text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                          >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1508,7 +1657,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                         backgroundColor: 'var(--bg-elevated)',
                       }}
                     >
-                      <MapPin className="size-7 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                      <MapPin
+                        className="size-7 shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-hidden="true"
+                      />
                       <div>
                         <p className="text-sm font-semibold">Unassigned Photos</p>
                         <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -1524,7 +1677,43 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
 
           {/* Level 2: Dates inside Trip Location */}
           {activeTripLocationId !== null && activeDateGroup === null ? (
-            <div className="mt-4 space-y-2">
+            <div className="mt-4 space-y-3">
+              {activeTripLocation ? (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <MapIcon
+                      className="size-4 shrink-0"
+                      style={{
+                        color: activeTripLocation.myMapUrl ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {activeTripLocation.myMapUrl
+                        ? 'Google My Map embedded for this Trip Location'
+                        : 'No Google My Map embedded yet'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openMapDialog(activeTripLocation)}
+                    className="rounded-full border px-3 py-1 text-xs font-semibold transition-colors hover:opacity-85"
+                    style={{
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {activeTripLocation.myMapUrl ? 'Edit Map' : 'Embed Map'}
+                  </button>
+                </div>
+              ) : null}
+
               {dateSubgroups.length === 0 ? (
                 <p className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                   No photos in this Trip Location yet.
@@ -1543,7 +1732,11 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
                       }}
                     >
                       <div className="flex items-center gap-3">
-                        <CalendarDays className="size-6 shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                        <CalendarDays
+                          className="size-6 shrink-0"
+                          style={{ color: 'var(--accent)' }}
+                          aria-hidden="true"
+                        />
                         <div>
                           <p className="text-sm font-semibold">{dateKey}</p>
                           <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -1650,6 +1843,56 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             />
           </div>
 
+          <div>
+            <label htmlFor="trip-location-map-url" className="block text-xs font-semibold">
+              Google My Maps URL (optional)
+            </label>
+            <input
+              ref={newLocationMapInputRef}
+              id="trip-location-map-url"
+              name="myMapUrl"
+              type="text"
+              inputMode="url"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={newLocationMapUrl}
+              onChange={(e) => {
+                setNewLocationMapUrl(e.target.value);
+                if (newLocationMapError) setNewLocationMapError(null);
+              }}
+              aria-invalid={newLocationMapError ? 'true' : undefined}
+              aria-describedby={
+                newLocationMapError
+                  ? 'trip-location-map-url-error trip-location-map-url-help'
+                  : 'trip-location-map-url-help'
+              }
+              placeholder="https://www.google.com/maps/d/viewer?mid=..."
+              className="mt-1 w-full rounded-xl border px-3 py-2 text-xs"
+              style={{
+                borderColor: newLocationMapError ? '#dc2626' : 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+              }}
+            />
+            <p
+              id="trip-location-map-url-help"
+              className="mt-1 text-[11px]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Paste a Google My Maps share link or &lt;iframe&gt; embed code (set sharing to anyone
+              with link).
+            </p>
+            {newLocationMapError ? (
+              <p
+                id="trip-location-map-url-error"
+                role="alert"
+                className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400"
+              >
+                {newLocationMapError}
+              </p>
+            ) : null}
+          </div>
+
           <button
             type="submit"
             disabled={creatingLocation}
@@ -1742,6 +1985,152 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
               </button>
             </div>
           </div>
+        ) : null}
+      </dialog>
+
+      {/* Native accessible Google My Maps embed editor dialog */}
+      <dialog
+        ref={mapDialogRef}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="journey-dialog w-full max-w-2xl"
+        aria-labelledby="edit-map-dialog-title"
+        onClose={() => {
+          if (!savingMap) setEditingMapTrip(null);
+        }}
+        onClick={(e) => {
+          if (e.target === mapDialogRef.current && !savingMap) {
+            setEditingMapTrip(null);
+          }
+        }}
+      >
+        {editingMapTrip ? (
+          <form onSubmit={handleSaveTripMap} className="space-y-4 p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <MapIcon className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <h1 id="edit-map-dialog-title" className="text-base font-bold sm:text-lg">
+                  Google My Maps Embed — {editingMapTrip.title}
+                </h1>
+              </div>
+              <button
+                type="button"
+                disabled={savingMap}
+                onClick={() => setEditingMapTrip(null)}
+                aria-label="Close Google My Maps editor"
+                className="inline-flex size-8 items-center justify-center rounded-full border disabled:opacity-50"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div>
+              <label htmlFor="edit-trip-map-url" className="block text-xs font-semibold">
+                Google My Maps URL or &lt;iframe&gt; Embed Code
+              </label>
+              <input
+                ref={editMapInputRef}
+                id="edit-trip-map-url"
+                name="myMapUrl"
+                type="text"
+                inputMode="url"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={editMapUrl}
+                onChange={(e) => {
+                  setEditMapUrl(e.target.value);
+                  if (editMapError) setEditMapError(null);
+                }}
+                aria-invalid={editMapError ? 'true' : undefined}
+                aria-describedby={
+                  editMapError ? 'edit-trip-map-error edit-trip-map-help' : 'edit-trip-map-help'
+                }
+                placeholder="https://www.google.com/maps/d/viewer?mid=..."
+                className="mt-1.5 w-full rounded-xl border px-3 py-2 text-xs"
+                style={{
+                  borderColor: editMapError ? '#dc2626' : 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-elevated)',
+                }}
+              />
+              <p
+                id="edit-trip-map-help"
+                className="mt-1 text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Supports Google My Maps /viewer, /edit, or /embed links, or full &lt;iframe&gt;
+                snippets. Make sure the map&apos;s Google sharing is enabled (&ldquo;Anyone with
+                this link can view&rdquo;).
+              </p>
+              {editMapError ? (
+                <p
+                  id="edit-trip-map-error"
+                  role="alert"
+                  className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400"
+                >
+                  {editMapError}
+                </p>
+              ) : null}
+            </div>
+
+            {(() => {
+              const preview = normalizeGoogleMyMapsUrl(editMapUrl);
+              if (!preview.ok || !preview.url) return null;
+              return (
+                <div className="space-y-1.5">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-wide"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Live Map Preview
+                  </p>
+                  <GoogleMyMapEmbed
+                    mapUrl={preview.url}
+                    title={editingMapTrip.title}
+                    accentColor={editingMapTrip.accentColor}
+                    compact
+                  />
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              {editingMapTrip.myMapUrl ? (
+                <button
+                  type="button"
+                  disabled={savingMap}
+                  onClick={() => void handleRemoveTripMap()}
+                  className="rounded-xl border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                >
+                  Remove Map
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingMap}
+                  onClick={() => setEditingMapTrip(null)}
+                  className="rounded-xl border px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingMap}
+                  className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-contrast)',
+                  }}
+                >
+                  {savingMap ? 'Saving...' : 'Save Map'}
+                </button>
+              </div>
+            </div>
+          </form>
         ) : null}
       </dialog>
 

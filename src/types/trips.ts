@@ -63,6 +63,7 @@ export interface TripRecord {
   coverHeight: number;
   accentColor: string;
   isPublished: boolean;
+  myMapUrl?: string | null;
   momentsCount?: number;
   placesCount?: number;
   photosCount?: number;

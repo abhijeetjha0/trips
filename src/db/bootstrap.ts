@@ -29,9 +29,15 @@ async function runSchemaBootstrap(): Promise<void> {
       cover_height INTEGER NOT NULL DEFAULT 800,
       accent_color TEXT NOT NULL DEFAULT '#0f766e',
       is_published BOOLEAN NOT NULL DEFAULT true,
+      my_map_url TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+
+  await sql`
+    ALTER TABLE trips
+    ADD COLUMN IF NOT EXISTS my_map_url TEXT
   `;
 
   await sql`

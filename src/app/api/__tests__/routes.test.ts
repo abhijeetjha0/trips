@@ -14,7 +14,7 @@ import { GET as getGoogleAuth } from '../admin/auth/google/route';
 import { GET as getGoogleCallback } from '../admin/auth/google/callback/route';
 import { DELETE as deleteLibrary } from '../admin/library/route';
 import { DELETE as deleteMedia } from '../admin/media/[id]/route';
-import { DELETE as deleteTrip } from '../admin/trips/[id]/route';
+import { DELETE as deleteTrip, PATCH as patchTrip } from '../admin/trips/[id]/route';
 import { GET as getCalendar } from '../calendar/events/route';
 import { POST as postCalendarSync } from '../calendar/sync/route';
 import { GET as getHealth } from '../health/route';
@@ -118,23 +118,98 @@ describe('API route handlers', () => {
     );
     expect(badPost.status).toBe(400);
 
+    const badMapPost = await postTrip(
+      new Request('http://localhost/api/trips', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'Sikkim Ridge',
+          myMapUrl: 'https://evil.example/map',
+        }),
+      }),
+    );
+    expect(badMapPost.status).toBe(400);
+
     const created = await postTrip(
       new Request('http://localhost/api/trips', {
         method: 'POST',
         body: JSON.stringify({
           title: 'Sikkim Ridge',
           summary: 'Mountain passes',
+          myMapUrl: 'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
         }),
       }),
     );
     expect(created.status).toBe(201);
-    const createdBody = (await created.json()) as { trip: { id: number; slug: string } };
+    const createdBody = (await created.json()) as {
+      trip: { id: number; slug: string; myMapUrl: string | null };
+    };
+    expect(createdBody.trip.myMapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+    );
 
     const detail = await getTripDetail(
       new Request(`http://localhost/api/trips/${createdBody.trip.slug}`),
       { params: Promise.resolve({ slug: createdBody.trip.slug }) },
     );
     expect(detail.status).toBe(200);
+
+    // PATCH /api/admin/trips/[id] auth, validation, update, and removal
+    mockAuthed = false;
+    const unauthPatch = await patchTrip(
+      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ myMapUrl: null }),
+      }),
+      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
+    );
+    expect(unauthPatch.status).toBe(401);
+
+    mockAuthed = true;
+    const outOfRangePatch = await patchTrip(
+      new Request('http://localhost/api/admin/trips/999999999999', {
+        method: 'PATCH',
+        body: JSON.stringify({ myMapUrl: null }),
+      }),
+      { params: Promise.resolve({ id: '999999999999' }) },
+    );
+    expect(outOfRangePatch.status).toBe(400);
+
+    const badPatchUrl = await patchTrip(
+      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ myMapUrl: 'javascript:alert(1)' }),
+      }),
+      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
+    );
+    expect(badPatchUrl.status).toBe(400);
+
+    const okPatchMap = await patchTrip(
+      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          myMapUrl:
+            '<iframe src="https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F"></iframe>',
+        }),
+      }),
+      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
+    );
+    expect(okPatchMap.status).toBe(200);
+    const patchedBody = (await okPatchMap.json()) as { trip: { myMapUrl: string | null } };
+    expect(patchedBody.trip.myMapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F',
+    );
+
+    const removePatchMap = await patchTrip(
+      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ myMapUrl: null }),
+      }),
+      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
+    );
+    expect(removePatchMap.status).toBe(200);
+    expect(
+      ((await removePatchMap.json()) as { trip: { myMapUrl: string | null } }).trip.myMapUrl,
+    ).toBeNull();
 
     const missing = await getTripDetail(new Request('http://localhost/api/trips/missing'), {
       params: Promise.resolve({ slug: 'missing' }),

@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   List,
   Lock,
+  Map as MapIcon,
   MapPin,
   MapPinned,
   Sparkles,
@@ -17,6 +18,7 @@ import { DatePill, PlaceBadge } from '@/components/ui/Badges';
 import { OptimizedPicture } from '@/components/ui/OptimizedPicture';
 import { TransitionLink } from '@/components/ui/TransitionLink';
 import { runWithViewTransition } from '@/components/ui/useViewTransition';
+import { normalizeGoogleMyMapsUrl } from '@/lib/maps/mymaps';
 import type {
   CalendarMonthResponse,
   MediaAssetRecord,
@@ -25,6 +27,7 @@ import type {
   TripRecord,
 } from '@/types/trips';
 import { GenericCalendar } from './GenericCalendar';
+import { GoogleMyMapEmbed } from './GoogleMyMapEmbed';
 
 interface JourneyShowcaseClientProps {
   trips: TripRecord[];
@@ -60,8 +63,7 @@ export function JourneyShowcaseClient({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return trips;
     return trips.filter(
-      (trip) =>
-        trip.title.toLowerCase().includes(q) || trip.summary.toLowerCase().includes(q),
+      (trip) => trip.title.toLowerCase().includes(q) || trip.summary.toLowerCase().includes(q),
     );
   }, [trips, searchQuery]);
 
@@ -79,7 +81,12 @@ export function JourneyShowcaseClient({
     if (!activeLocation) return [];
     const map = new Map<
       string,
-      { date: string; placeLabels: string[]; moments: TripDetail['moments']; photos: MediaAssetRecord[] }
+      {
+        date: string;
+        placeLabels: string[];
+        moments: TripDetail['moments'];
+        photos: MediaAssetRecord[];
+      }
     >();
     for (const m of activeLocation.moments) {
       const existing = map.get(m.calendarDate) ?? {
@@ -286,7 +293,10 @@ export function JourneyShowcaseClient({
 
         {/* Breadcrumb Bar */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <nav aria-label="Trip Location breadcrumbs" className="flex flex-wrap items-center gap-1 text-xs">
+          <nav
+            aria-label="Trip Location breadcrumbs"
+            className="flex flex-wrap items-center gap-1 text-xs"
+          >
             <button
               type="button"
               onClick={() => {
@@ -304,13 +314,18 @@ export function JourneyShowcaseClient({
             </button>
             {activeLocation ? (
               <>
-                <ChevronRight className="size-3.5" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                <ChevronRight
+                  className="size-3.5"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-hidden="true"
+                />
                 <button
                   type="button"
                   onClick={() => setActiveDateGroup(null)}
                   className="rounded-lg px-2 py-1 font-semibold hover:underline"
                   style={{
-                    backgroundColor: activeDateGroup === null ? 'var(--bg-elevated)' : 'transparent',
+                    backgroundColor:
+                      activeDateGroup === null ? 'var(--bg-elevated)' : 'transparent',
                     color: activeDateGroup === null ? 'var(--accent)' : 'var(--text-muted)',
                   }}
                 >
@@ -320,7 +335,11 @@ export function JourneyShowcaseClient({
             ) : null}
             {activeDateBucket ? (
               <>
-                <ChevronRight className="size-3.5" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                <ChevronRight
+                  className="size-3.5"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-hidden="true"
+                />
                 <span
                   className="rounded-lg px-2 py-1 font-semibold"
                   style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--accent)' }}
@@ -382,7 +401,10 @@ export function JourneyShowcaseClient({
                           <MapPin className="size-4 shrink-0" aria-hidden="true" />
                           <span className="truncate">{trip.title}</span>
                         </span>
-                        <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        <span
+                          className="shrink-0 text-[10px]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
                           {trip.photosCount ?? 0}
                         </span>
                       </button>
@@ -449,7 +471,10 @@ export function JourneyShowcaseClient({
               ) : viewMode === 'grid' ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {filteredTrips.map((trip) => (
-                    <article key={trip.id} className="surface-card interactive-lift overflow-hidden">
+                    <article
+                      key={trip.id}
+                      className="surface-card interactive-lift overflow-hidden"
+                    >
                       <div className="relative aspect-[3/2] overflow-hidden">
                         <OptimizedPicture
                           avifUrl={trip.coverAvifUrl}
@@ -484,8 +509,25 @@ export function JourneyShowcaseClient({
                           className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs"
                           style={{ borderColor: 'var(--border-subtle)' }}
                         >
-                          <span style={{ color: 'var(--text-muted)' }}>
-                            {trip.momentsCount ?? 0} moments · {trip.photosCount ?? 0} photos
+                          <span
+                            className="inline-flex items-center gap-1.5"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <span>
+                              {trip.momentsCount ?? 0} moments · {trip.photosCount ?? 0} photos
+                            </span>
+                            {(() => {
+                              const parsedMap = normalizeGoogleMyMapsUrl(trip.myMapUrl);
+                              if (!parsedMap.ok || !parsedMap.url) return null;
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-0.5 font-semibold"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  · <MapIcon className="size-3" aria-hidden="true" /> Map
+                                </span>
+                              );
+                            })()}
                           </span>
                           <div className="flex items-center gap-2">
                             {locationLookup.has(trip.slug) ? (
@@ -519,7 +561,10 @@ export function JourneyShowcaseClient({
                   ))}
                 </div>
               ) : (
-                <div className="divide-y rounded-2xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div
+                  className="divide-y rounded-2xl border"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                   {filteredTrips.map((trip) => (
                     <div
                       key={trip.id}
@@ -590,6 +635,19 @@ export function JourneyShowcaseClient({
                   </TransitionLink>
                 </div>
 
+                {(() => {
+                  const parsed = normalizeGoogleMyMapsUrl(activeLocation.myMapUrl);
+                  if (!parsed.ok || !parsed.url) return null;
+                  return (
+                    <GoogleMyMapEmbed
+                      mapUrl={parsed.url}
+                      title={activeLocation.title}
+                      accentColor={activeLocation.accentColor}
+                      compact
+                    />
+                  );
+                })()}
+
                 {dateGroups.length === 0 ? (
                   <p className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                     This Trip Location has no dated moments yet.
@@ -620,7 +678,10 @@ export function JourneyShowcaseClient({
                             </p>
                           </div>
                         </div>
-                        <span className="shrink-0 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                        <span
+                          className="shrink-0 text-xs font-medium"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
                           {group.photos.length} photo{group.photos.length === 1 ? '' : 's'}
                         </span>
                       </button>
@@ -644,7 +705,10 @@ export function JourneyShowcaseClient({
                       <PlaceBadge label={moment.placeLabel} />
                     </div>
                     <h3 className="mt-2 text-base font-bold">{moment.title}</h3>
-                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    <p
+                      className="mt-1 text-xs leading-relaxed"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
                       {moment.story}
                     </p>
                     {moment.media.length > 0 ? (

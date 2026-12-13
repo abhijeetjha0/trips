@@ -132,25 +132,35 @@ describe('UI components', () => {
     render(<ThemeToggle />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Use dark theme' }));
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('dark');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'dark',
+    );
     expect(localStorage.getItem('color-scheme')).toBe('dark');
 
     fireEvent.click(screen.getByRole('button', { name: 'Use light theme' }));
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'light',
+    );
     expect(localStorage.getItem('color-scheme')).toBe('light');
 
     fireEvent.click(screen.getByRole('button', { name: 'Use system theme' }));
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light dark');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'light dark',
+    );
     expect(localStorage.getItem('color-scheme')).toBeNull();
 
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'color-scheme', newValue: 'dark' }));
     });
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('dark');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'dark',
+    );
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'color-scheme', newValue: null }));
     });
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light dark');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'light dark',
+    );
   });
 
   it('renders GenericCalendar and loads previous month via /api/calendar/events', async () => {
@@ -238,5 +248,34 @@ describe('UI components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Low Tide Kayak — goa\.jpg/ }));
     expect(screen.getByRole('button', { name: 'Close photo preview' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close photo preview' }));
+  });
+
+  it('renders embedded Google My Maps iframe on TripDetailClient and JourneyShowcaseClient when configured', () => {
+    const mapUrl = 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
+    const tripWithMap: TripDetail = {
+      ...sampleLocations[0],
+      myMapUrl: mapUrl,
+    };
+
+    const { unmount } = render(<TripDetailClient trip={tripWithMap} />);
+    expect(screen.getByText('Trip Map')).toBeInTheDocument();
+    expect(screen.getByTitle('South Goa — Google My Maps')).toHaveAttribute('src', mapUrl);
+    expect(screen.getByRole('link', { name: /Open in Google Maps/i })).toHaveAttribute(
+      'href',
+      'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+    );
+    unmount();
+
+    render(
+      <JourneyShowcaseClient
+        trips={[{ ...sampleTrips[0], myMapUrl: mapUrl }]}
+        folders={[tripWithMap]}
+        places={samplePlaces}
+        initialCalendar={sampleCalendar}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browse Location' }));
+    expect(screen.getByTitle('South Goa — Google My Maps')).toHaveAttribute('src', mapUrl);
   });
 });

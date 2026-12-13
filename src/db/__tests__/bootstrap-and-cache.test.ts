@@ -7,10 +7,34 @@ const { sqlMock, selectResultMock, insertResultMock, revalidateTagMock, unstable
     sqlMock: vi.fn(async () => []),
     selectResultMock: vi.fn<() => unknown[]>(() => []),
     insertResultMock: vi.fn<() => unknown[]>(() => [
-      { id: 1, slug: 'spiti-high-altitude-loop', coordKey: '32.298,78.012', latitude: 32.2977, longitude: 78.0124 },
-      { id: 2, slug: 'meghalaya-monsoon-cascades', coordKey: '32.475,77.617', latitude: 32.4751, longitude: 77.6169 },
-      { id: 3, slug: 'rajasthan-forts-and-lakes', coordKey: '26.986,75.851', latitude: 26.9855, longitude: 75.8513 },
-      { id: 4, slug: 'south-goa-coastal-drift', coordKey: '24.576,73.684', latitude: 24.5764, longitude: 73.6835 },
+      {
+        id: 1,
+        slug: 'spiti-high-altitude-loop',
+        coordKey: '32.298,78.012',
+        latitude: 32.2977,
+        longitude: 78.0124,
+      },
+      {
+        id: 2,
+        slug: 'meghalaya-monsoon-cascades',
+        coordKey: '32.475,77.617',
+        latitude: 32.4751,
+        longitude: 77.6169,
+      },
+      {
+        id: 3,
+        slug: 'rajasthan-forts-and-lakes',
+        coordKey: '26.986,75.851',
+        latitude: 26.9855,
+        longitude: 75.8513,
+      },
+      {
+        id: 4,
+        slug: 'south-goa-coastal-drift',
+        coordKey: '24.576,73.684',
+        latitude: 24.5764,
+        longitude: 73.6835,
+      },
       { id: 5, slug: 'x', coordKey: '25.251,91.672', latitude: 25.2512, longitude: 91.6717 },
       { id: 6, slug: 'y', coordKey: '15.010,74.023', latitude: 15.01, longitude: 74.0232 },
     ]),
@@ -71,7 +95,7 @@ describe('Postgres bootstrap & Next.js cache helpers', () => {
     // Second call reuses the resolved bootstrap promise without re-running DDL
     await ensurePostgresSchema();
 
-    expect(sqlMock).toHaveBeenCalledTimes(5);
+    expect(sqlMock).toHaveBeenCalledTimes(6);
   });
 
   it('resets bootstrap promise on error so transient failures can recover', async () => {

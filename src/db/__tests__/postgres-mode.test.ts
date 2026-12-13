@@ -11,10 +11,11 @@ import {
   getCalendarMonth,
   listPublishedTrips,
   syncPendingMediaToCalendar,
+  updateTripRecord,
 } from '../repository';
 
-const { neonMock, selectRowsMock, insertReturnMock, updateWhereMock, deleteWhereMock } =
-  vi.hoisted(() => ({
+const { neonMock, selectRowsMock, insertReturnMock, updateWhereMock, deleteWhereMock } = vi.hoisted(
+  () => ({
     neonMock: vi.fn((conn?: string) => {
       void conn;
       return () => Promise.resolve([{ db_bytes: 65536 }]);
@@ -23,7 +24,8 @@ const { neonMock, selectRowsMock, insertReturnMock, updateWhereMock, deleteWhere
     insertReturnMock: vi.fn(),
     updateWhereMock: vi.fn(),
     deleteWhereMock: vi.fn(),
-  }));
+  }),
+);
 
 vi.mock('@neondatabase/serverless', () => ({
   neon: (conn: string) => neonMock(conn),
@@ -59,7 +61,13 @@ vi.mock('drizzle-orm/neon-http', () => ({
     }),
     update: () => ({
       set: () => ({
-        where: () => Promise.resolve(updateWhereMock()),
+        where: () => {
+          const result = updateWhereMock();
+          return {
+            returning: () => Promise.resolve(result),
+            then: (resolve: (v: unknown) => void) => Promise.resolve(result).then(resolve),
+          };
+        },
       }),
     }),
     delete: () => ({
@@ -105,6 +113,7 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
       coverHeight: 800,
       accentColor: '#0f766e',
       isPublished: true,
+      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
     };
     const placeRow = {
       id: 1,
@@ -190,6 +199,12 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     insertReturnMock.mockReturnValueOnce([tripRow]);
     const insertedTrip = await createTripRecord(tripRow);
     expect(insertedTrip.slug).toBe('spiti');
+    expect(insertedTrip.myMapUrl).toBe(tripRow.myMapUrl);
+
+    selectRowsMock.mockReturnValueOnce([tripRow]);
+    updateWhereMock.mockReturnValueOnce([{ ...tripRow, myMapUrl: null }]);
+    const updatedTrip = await updateTripRecord(1, { myMapUrl: null });
+    expect(updatedTrip?.myMapUrl).toBeNull();
 
     // Sync pending media in Postgres branch
     selectRowsMock

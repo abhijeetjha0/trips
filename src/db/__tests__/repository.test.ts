@@ -16,6 +16,7 @@ import {
   listPlaces,
   listPublishedTrips,
   syncPendingMediaToCalendar,
+  updateTripRecord,
 } from '../repository';
 
 describe('journey repository (local store mode)', () => {
@@ -53,8 +54,20 @@ describe('journey repository (local store mode)', () => {
       coverAvifUrl: '',
       coverWebpUrl: '',
       coverBlurDataUrl: '',
+      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
     });
     expect(createdTrip.slug).toBe('ladakh-test');
+    expect(createdTrip.myMapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+    );
+
+    const updatedTrip = await updateTripRecord(createdTrip.id, {
+      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654',
+    });
+    expect(updatedTrip?.myMapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654',
+    );
+    expect(await updateTripRecord(9999, { myMapUrl: null })).toBeNull();
 
     const asset = await createMediaAssetRecord({
       tripId: createdTrip.id,

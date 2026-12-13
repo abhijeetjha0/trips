@@ -35,6 +35,27 @@ function serializeDate(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function mapTripRow(t: typeof trips.$inferSelect): TripRecord {
+  return {
+    id: t.id,
+    slug: t.slug,
+    title: t.title,
+    summary: t.summary,
+    destination: t.destination,
+    region: t.region,
+    startDate: t.startDate,
+    endDate: t.endDate,
+    coverAvifUrl: t.coverAvifUrl,
+    coverWebpUrl: t.coverWebpUrl,
+    coverBlurDataUrl: t.coverBlurDataUrl,
+    coverWidth: t.coverWidth,
+    coverHeight: t.coverHeight,
+    accentColor: t.accentColor,
+    isPublished: t.isPublished,
+    myMapUrl: t.myMapUrl ?? null,
+  };
+}
+
 function mapMediaRow(row: typeof mediaAssets.$inferSelect): MediaAssetRecord {
   return {
     id: row.id,
@@ -117,7 +138,7 @@ async function fetchAllEntities(): Promise<{
   if (!hasDatabaseConfigured()) {
     const local = await readKvStore();
     return {
-      trips: local.trips,
+      trips: local.trips.map((t) => ({ ...t, myMapUrl: t.myMapUrl ?? null })),
       places: local.places,
       moments: local.moments,
       media: local.mediaAssets,
@@ -136,23 +157,7 @@ async function fetchAllEntities(): Promise<{
   ]);
 
   return {
-    trips: tripRows.map((t) => ({
-      id: t.id,
-      slug: t.slug,
-      title: t.title,
-      summary: t.summary,
-      destination: t.destination,
-      region: t.region,
-      startDate: t.startDate,
-      endDate: t.endDate,
-      coverAvifUrl: t.coverAvifUrl,
-      coverWebpUrl: t.coverWebpUrl,
-      coverBlurDataUrl: t.coverBlurDataUrl,
-      coverWidth: t.coverWidth,
-      coverHeight: t.coverHeight,
-      accentColor: t.accentColor,
-      isPublished: t.isPublished,
-    })),
+    trips: tripRows.map(mapTripRow),
     places: placeRows.map(mapPlaceRow),
     moments: momentRows.map((m) => ({
       id: m.id,
@@ -205,9 +210,7 @@ export const listPublishedTrips = withJourneyCache(
 
 async function listLibraryFoldersUncached(): Promise<TripDetail[]> {
   const all = await fetchAllEntities();
-  const published = all.trips
-    .filter((t) => t.isPublished)
-    .sort((a, b) => b.id - a.id);
+  const published = all.trips.filter((t) => t.isPublished).sort((a, b) => b.id - a.id);
 
   return published.map((trip) => {
     const tripMomentsRaw = all.moments
@@ -387,9 +390,10 @@ async function measureDbStorageQuota(serializedFallbackBytes: number): Promise<S
   if (hasDatabaseConfigured()) {
     try {
       const sql = neon(process.env.DATABASE_URL!);
-      const rows = (await sql`SELECT pg_database_size(current_database())::bigint AS db_bytes`) as Array<{
-        db_bytes: string | number;
-      }>;
+      const rows =
+        (await sql`SELECT pg_database_size(current_database())::bigint AS db_bytes`) as Array<{
+          db_bytes: string | number;
+        }>;
       const usedBytes = Number(rows[0]?.db_bytes ?? serializedFallbackBytes);
       return {
         provider: 'neon-postgres',
@@ -508,6 +512,7 @@ export async function createTripRecord(input: {
   coverWidth?: number;
   coverHeight?: number;
   accentColor?: string;
+  myMapUrl?: string | null;
 }): Promise<TripRecord> {
   if (!hasDatabaseConfigured()) {
     const store = await readKvStore();
@@ -527,6 +532,7 @@ export async function createTripRecord(input: {
       coverHeight: input.coverHeight ?? 800,
       accentColor: input.accentColor ?? '#0f766e',
       isPublished: true,
+      myMapUrl: input.myMapUrl ?? null,
     };
     store.trips.push(record);
     await writeKvStore(store);
@@ -553,26 +559,54 @@ export async function createTripRecord(input: {
       coverHeight: input.coverHeight ?? 800,
       accentColor: input.accentColor ?? '#0f766e',
       isPublished: true,
+      myMapUrl: input.myMapUrl ?? null,
     })
     .returning();
   invalidateJourneyCaches();
-  return {
-    id: inserted.id,
-    slug: inserted.slug,
-    title: inserted.title,
-    summary: inserted.summary,
-    destination: inserted.destination,
-    region: inserted.region,
-    startDate: inserted.startDate,
-    endDate: inserted.endDate,
-    coverAvifUrl: inserted.coverAvifUrl,
-    coverWebpUrl: inserted.coverWebpUrl,
-    coverBlurDataUrl: inserted.coverBlurDataUrl,
-    coverWidth: inserted.coverWidth,
-    coverHeight: inserted.coverHeight,
-    accentColor: inserted.accentColor,
-    isPublished: inserted.isPublished,
+  return mapTripRow(inserted);
+}
+
+/**
+ * Updates editable Trip Location fields (title, summary, and/or Google My Maps embed URL).
+ */
+export async function updateTripRecord(
+  tripId: number,
+  updates: {
+    title?: string;
+    summary?: string;
+    myMapUrl?: string | null;
+  },
+): Promise<TripRecord | null> {
+  if (!hasDatabaseConfigured()) {
+    const store = await readKvStore();
+    const target = store.trips.find((t) => t.id === tripId);
+    if (!target) return null;
+
+    if (updates.title !== undefined) target.title = updates.title;
+    if (updates.summary !== undefined) target.summary = updates.summary;
+    if (updates.myMapUrl !== undefined) target.myMapUrl = updates.myMapUrl;
+
+    await writeKvStore(store);
+    invalidateJourneyCaches();
+    return { ...target, myMapUrl: target.myMapUrl ?? null };
+  }
+
+  await ensurePostgresSchema();
+  const db = getDb();
+  const [existing] = await db.select().from(trips).where(eq(trips.id, tripId)).limit(1);
+  if (!existing) return null;
+
+  const setValues: Partial<typeof trips.$inferInsert> = {
+    updatedAt: new Date(),
   };
+  if (updates.title !== undefined) setValues.title = updates.title;
+  if (updates.summary !== undefined) setValues.summary = updates.summary;
+  if (updates.myMapUrl !== undefined) setValues.myMapUrl = updates.myMapUrl;
+
+  const [updated] = await db.update(trips).set(setValues).where(eq(trips.id, tripId)).returning();
+
+  invalidateJourneyCaches();
+  return updated ? mapTripRow(updated) : null;
 }
 
 export async function syncPendingMediaToCalendar(options?: {
@@ -683,6 +717,7 @@ export async function syncPendingMediaToCalendar(options?: {
             coverHeight: target.height,
             accentColor: '#0f766e',
             isPublished: true,
+            myMapUrl: null,
           };
           store.trips.push(resolvedTrip);
         }
@@ -696,7 +731,7 @@ export async function syncPendingMediaToCalendar(options?: {
 
       const placeLabel = place
         ? `${place.name}, ${place.city}`
-        : (options?.overridePlaceLabel?.trim() || resolvedTrip.title);
+        : options?.overridePlaceLabel?.trim() || resolvedTrip.title;
 
       let moment = store.moments.find(
         (m) =>
@@ -885,7 +920,7 @@ export async function syncPendingMediaToCalendar(options?: {
     if (!targetMoment) {
       const placeLabel = placeDisplay
         ? `${placeDisplay.name}, ${placeDisplay.city}`
-        : (options?.overridePlaceLabel?.trim() || targetTrip.title);
+        : options?.overridePlaceLabel?.trim() || targetTrip.title;
 
       const [insertedMoment] = await db
         .insert(moments)
@@ -1083,7 +1118,10 @@ export async function deleteTripById(tripId: number): Promise<boolean> {
   return true;
 }
 
-export async function clearAllLibraryData(): Promise<{ deletedPhotos: number; deletedTrips: number }> {
+export async function clearAllLibraryData(): Promise<{
+  deletedPhotos: number;
+  deletedTrips: number;
+}> {
   if (!hasDatabaseConfigured()) {
     const store = await readKvStore();
     const deletedPhotos = store.mediaAssets.length;

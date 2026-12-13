@@ -2,6 +2,7 @@ import { createTripRecord, listPublishedTrips } from '@/db/repository';
 import { jsonError, jsonOk } from '@/lib/api/responses';
 import { isAdminAuthenticated } from '@/lib/auth/admin';
 import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
+import { normalizeGoogleMyMapsUrl } from '@/lib/maps/mymaps';
 
 export async function GET() {
   const trips = await listPublishedTrips();
@@ -20,16 +21,27 @@ export async function POST(request: Request) {
     title?: string;
     summary?: string;
     accentColor?: string;
+    myMapUrl?: string | null;
   } | null;
 
   if (!body?.title || !body.title.trim()) {
     return jsonError('Trip Location name is required.', 400);
   }
 
+  let normalizedMapUrl: string | null = null;
+  if (body.myMapUrl !== undefined && body.myMapUrl !== null) {
+    if (typeof body.myMapUrl !== 'string') {
+      return jsonError('Invalid Google My Maps URL.', 400);
+    }
+    const parsedMap = normalizeGoogleMyMapsUrl(body.myMapUrl);
+    if (!parsedMap.ok) {
+      return jsonError(parsedMap.error, 400);
+    }
+    normalizedMapUrl = parsedMap.url;
+  }
+
   const accentColor =
-    body.accentColor && /^#[0-9a-f]{6}$/i.test(body.accentColor)
-      ? body.accentColor
-      : '#0f766e';
+    body.accentColor && /^#[0-9a-f]{6}$/i.test(body.accentColor) ? body.accentColor : '#0f766e';
 
   const cleanTitle = body.title.trim().slice(0, 120);
   const slugBase = cleanTitle
@@ -50,6 +62,7 @@ export async function POST(request: Request) {
     coverWebpUrl: '',
     coverBlurDataUrl: '',
     accentColor,
+    myMapUrl: normalizedMapUrl,
   });
 
   return jsonOk({ trip }, false, 201);
