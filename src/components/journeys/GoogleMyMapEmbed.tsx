@@ -8,6 +8,7 @@ interface GoogleMyMapEmbedProps {
   title: string;
   accentColor?: string;
   compact?: boolean;
+  tall?: boolean;
 }
 
 export function GoogleMyMapEmbed({
@@ -15,6 +16,7 @@ export function GoogleMyMapEmbed({
   title,
   accentColor,
   compact = false,
+  tall = false,
 }: GoogleMyMapEmbedProps) {
   const parsed = normalizeGoogleMyMapsUrl(mapUrl);
   if (!parsed.ok || !parsed.url) {
@@ -55,7 +57,15 @@ export function GoogleMyMapEmbed({
         ) : null}
       </div>
 
-      <div className={compact ? 'h-64 w-full sm:h-72' : 'h-80 w-full sm:h-[420px]'}>
+      <div
+        className={
+          compact
+            ? 'h-64 w-full sm:h-72'
+            : tall
+              ? 'h-[65vh] min-h-[420px] w-full'
+              : 'h-80 w-full sm:h-[420px]'
+        }
+      >
         <iframe
           title={`${title} — Google My Maps`}
           src={parsed.url}

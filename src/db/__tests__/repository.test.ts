@@ -12,9 +12,11 @@ import {
   getAdminOverview,
   getCalendarMonth,
   getTripBySlug,
+  getVisitedMapUrl,
   listLibraryFolders,
   listPlaces,
   listPublishedTrips,
+  setVisitedMapUrl,
   syncPendingMediaToCalendar,
   updateTripRecord,
 } from '../repository';
@@ -30,6 +32,20 @@ describe('journey repository (local store mode)', () => {
     expect(await listLibraryFolders()).toEqual([]);
     expect(await listPlaces()).toEqual([]);
     expect(await getTripBySlug('non-existent-slug')).toBeNull();
+    expect(await getVisitedMapUrl()).toBeNull();
+  });
+
+  it('stores and clears the global Places Visited Google My Maps URL independently of trips', async () => {
+    const mapUrl = 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
+    expect(await setVisitedMapUrl(mapUrl)).toBe(mapUrl);
+    expect(await getVisitedMapUrl()).toBe(mapUrl);
+
+    const overview = await getAdminOverview();
+    expect(overview.visitedMapUrl).toBe(mapUrl);
+    expect(overview.trips).toEqual([]);
+
+    expect(await setVisitedMapUrl(null)).toBeNull();
+    expect(await getVisitedMapUrl()).toBeNull();
   });
 
   it('creates trips, syncs photos by calendar, computes admin quotas, and deletes records', async () => {
@@ -54,20 +70,16 @@ describe('journey repository (local store mode)', () => {
       coverAvifUrl: '',
       coverWebpUrl: '',
       coverBlurDataUrl: '',
-      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
     });
     expect(createdTrip.slug).toBe('ladakh-test');
-    expect(createdTrip.myMapUrl).toBe(
-      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
-    );
 
     const updatedTrip = await updateTripRecord(createdTrip.id, {
-      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654',
+      title: 'Ladakh Expedition',
+      summary: 'Updated notes',
     });
-    expect(updatedTrip?.myMapUrl).toBe(
-      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654',
-    );
-    expect(await updateTripRecord(9999, { myMapUrl: null })).toBeNull();
+    expect(updatedTrip?.title).toBe('Ladakh Expedition');
+    expect(updatedTrip?.summary).toBe('Updated notes');
+    expect(await updateTripRecord(9999, { title: 'Missing' })).toBeNull();
 
     const asset = await createMediaAssetRecord({
       tripId: createdTrip.id,

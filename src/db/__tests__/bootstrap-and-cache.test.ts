@@ -95,7 +95,7 @@ describe('Postgres bootstrap & Next.js cache helpers', () => {
     // Second call reuses the resolved bootstrap promise without re-running DDL
     await ensurePostgresSchema();
 
-    expect(sqlMock).toHaveBeenCalledTimes(6);
+    expect(sqlMock).toHaveBeenCalledTimes(7);
   });
 
   it('resets bootstrap promise on error so transient failures can recover', async () => {
@@ -124,5 +124,6 @@ describe('Postgres bootstrap & Next.js cache helpers', () => {
     expect(revalidateTagMock).toHaveBeenCalledWith(CACHE_TAGS.calendar, 'max');
     expect(revalidateTagMock).toHaveBeenCalledWith(CACHE_TAGS.places, 'max');
     expect(revalidateTagMock).toHaveBeenCalledWith(CACHE_TAGS.media, 'max');
+    expect(revalidateTagMock).toHaveBeenCalledWith(CACHE_TAGS.settings, 'max');
   });
 });

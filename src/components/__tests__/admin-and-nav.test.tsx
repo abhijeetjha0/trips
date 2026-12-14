@@ -97,6 +97,7 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
     expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Places Map' })[0]).toHaveAttribute('href', '/map');
     fireEvent.click(screen.getByText('Calendar Moments'));
     expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
 
@@ -221,13 +222,17 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Photo date is unknown or showing today/),
     );
 
-    // 2) Selecting a photo with EXIF metadata auto-scans and allows click-to-pick
+    // 2) Selecting a photo with EXIF metadata auto-scans only the date (never Trip Location or Place Label)
+    expect(screen.queryByText(/Auto-match by location/i)).not.toBeInTheDocument();
     const exifFile = new File([new Uint8Array([1, 2, 3])], 'road.jpg', { type: 'image/jpeg' });
     fireEvent.change(fileInput, { target: { files: [exifFile] } });
 
     await waitFor(() => expect(screen.getByText('road.jpg')).toBeInTheDocument());
     expect(screen.getAllByText(/Fujifilm X-T5/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/32\.2977, 78\.0124/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-10-12');
+    expect(screen.getByLabelText('Trip Location')).toHaveValue('');
+    expect(screen.getByLabelText('Place Label (optional)')).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: /road\.jpg/ }));
 
     fetchMock
@@ -261,25 +266,17 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Deleted spiti.jpg'));
 
-    // Create new Trip Location with Google My Maps validation + isolated "Creating..." state
+    // Create new Trip Location without map field + isolated "Creating..." state
+    expect(screen.queryByLabelText(/Google My Maps URL \(optional\)/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Edit Google My Map for Spiti Valley/i }),
+    ).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText('Trip Location Name'), {
       target: { value: 'Ladakh Valley' },
     });
     fireEvent.change(screen.getByLabelText('Notes (optional)'), {
       target: { value: 'High mountain passes' },
-    });
-    fireEvent.change(screen.getByLabelText('Google My Maps URL (optional)'), {
-      target: { value: 'https://evil.example/not-a-map' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Trip Location' }));
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(/URL must be a Google My Maps link/),
-    );
-
-    const validMapUrl =
-      'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
-    fireEvent.change(screen.getByLabelText('Google My Maps URL (optional)'), {
-      target: { value: validMapUrl },
     });
 
     let resolveCreate!: (res: Response) => void;
@@ -290,21 +287,7 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
             resolveCreate = resolve;
           }),
       )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...unlockedPayload,
-            trips: [
-              {
-                ...unlockedPayload.trips[0],
-                myMapUrl:
-                  'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      );
+      .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Trip Location' }));
     expect(screen.getByRole('button', { name: 'Creating...' })).toBeInTheDocument();
@@ -314,33 +297,55 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Created new Trip Location.'),
     );
 
-    // Return to Trip Locations root and open Google My Maps embed dialog for Spiti Valley
-    fireEvent.click(screen.getByRole('button', { name: 'Trip Locations' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Google My Map for Spiti Valley' }));
-    expect(screen.getByText('Google My Maps Embed — Spiti Valley')).toBeInTheDocument();
-    expect(screen.getByTitle('Spiti Valley — Google My Maps')).toHaveAttribute(
+    // Separate Places Visited Map editor (validation, live preview, save, remove)
+    const visitedMapInput = screen.getByLabelText(/Google My Maps URL or/i);
+    fireEvent.change(visitedMapInput, {
+      target: { value: 'https://evil.example/not-a-map' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Places Map' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(/URL must be a Google My Maps link/),
+    );
+
+    const savedEmbedUrl =
+      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654';
+    fireEvent.change(visitedMapInput, {
+      target: {
+        value: `<iframe src="${savedEmbedUrl}"></iframe>`,
+      },
+    });
+    expect(screen.getByTitle('All Places Visited — Google My Maps')).toHaveAttribute(
       'src',
-      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+      savedEmbedUrl,
     );
 
     fetchMock
-      .mockResolvedValueOnce(new Response(JSON.stringify({ trip: { id: 1 } }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(unlockedPayload), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ mapUrl: savedEmbedUrl }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...unlockedPayload, visitedMapUrl: savedEmbedUrl }), {
+          status: 200,
+        }),
+      );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Places Map' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saved Places Visited Google My Map.'),
+    );
+
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ mapUrl: null }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...unlockedPayload, visitedMapUrl: null }), { status: 200 }),
+      )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ authenticated: false }), { status: 200 }),
       );
 
-    fireEvent.change(screen.getByLabelText(/Google My Maps URL or/i), {
-      target: {
-        value:
-          '<iframe src="https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654"></iframe>',
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Map' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Map' }));
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Embedded Google My Map for "Spiti Valley".',
-      ),
+      expect(screen.getByRole('status')).toHaveTextContent('Removed Places Visited Google My Map.'),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));

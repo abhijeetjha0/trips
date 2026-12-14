@@ -48,10 +48,7 @@ export function SiteHeader() {
   useEffect(() => {
     if (!profileMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (
-        profileContainerRef.current &&
-        !profileContainerRef.current.contains(e.target as Node)
-      ) {
+      if (profileContainerRef.current && !profileContainerRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false);
       }
     };
@@ -117,6 +114,9 @@ export function SiteHeader() {
           <Link href="/#places" className="font-medium hover:underline">
             Places
           </Link>
+          <TransitionLink href="/map" className="font-medium hover:underline">
+            Places Map
+          </TransitionLink>
           {!sessionUser ? (
             <TransitionLink
               href="/admin"
@@ -195,7 +195,11 @@ export function SiteHeader() {
                     onClick={() => setProfileMenuOpen(false)}
                     className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors hover:bg-[var(--bg-elevated)]"
                   >
-                    <ShieldCheck className="size-4" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                    <ShieldCheck
+                      className="size-4"
+                      style={{ color: 'var(--accent)' }}
+                      aria-hidden="true"
+                    />
                     Admin
                   </TransitionLink>
                   <button
@@ -262,6 +266,13 @@ export function SiteHeader() {
             >
               Places Visited
             </Link>
+            <TransitionLink
+              href="/map"
+              onClick={() => setMobileOpen(false)}
+              className="rounded-lg px-2 py-2 font-medium"
+            >
+              Places Map
+            </TransitionLink>
             <TransitionLink
               href="/admin"
               onClick={() => setMobileOpen(false)}

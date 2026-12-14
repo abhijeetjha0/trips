@@ -9,7 +9,9 @@ import {
   deleteTripById,
   getAdminOverview,
   getCalendarMonth,
+  getVisitedMapUrl,
   listPublishedTrips,
+  setVisitedMapUrl,
   syncPendingMediaToCalendar,
   updateTripRecord,
 } from '../repository';
@@ -113,7 +115,6 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
       coverHeight: 800,
       accentColor: '#0f766e',
       isPublished: true,
-      myMapUrl: 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
     };
     const placeRow = {
       id: 1,
@@ -184,9 +185,38 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     expect(trips[0].slug).toBe('spiti');
     const cal = await getCalendarMonth(2026, 10);
     expect(cal.totalMoments).toBe(1);
+    selectRowsMock
+      .mockReturnValueOnce([tripRow])
+      .mockReturnValueOnce([placeRow])
+      .mockReturnValueOnce([momentRow])
+      .mockReturnValueOnce([mediaRow])
+      .mockReturnValueOnce([runRow])
+      .mockReturnValueOnce([
+        {
+          key: 'visited_places_my_map_url',
+          value: 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+        },
+      ]);
     const overview = await getAdminOverview();
     expect(overview.photoStats.totalPhotos).toBe(1);
     expect(overview.storageQuota.db.provider).toBe('neon-postgres');
+    expect(overview.visitedMapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+    );
+
+    const mapUrl = 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
+    selectRowsMock.mockReturnValueOnce([{ key: 'visited_places_my_map_url', value: mapUrl }]);
+    expect(await getVisitedMapUrl()).toBe(mapUrl);
+
+    selectRowsMock.mockReturnValueOnce([]);
+    insertReturnMock.mockReturnValueOnce([{ key: 'visited_places_my_map_url', value: mapUrl }]);
+    expect(await setVisitedMapUrl(mapUrl)).toBe(mapUrl);
+
+    selectRowsMock.mockReturnValueOnce([{ key: 'visited_places_my_map_url', value: mapUrl }]);
+    updateWhereMock.mockResolvedValueOnce(undefined);
+    expect(await setVisitedMapUrl(mapUrl)).toBe(mapUrl);
+
+    expect(await setVisitedMapUrl(null)).toBeNull();
 
     insertReturnMock.mockReturnValueOnce([mediaRow]);
     const insertedMedia = await createMediaAssetRecord({
@@ -199,12 +229,11 @@ describe('Postgres repository mode (mocked Neon Drizzle)', () => {
     insertReturnMock.mockReturnValueOnce([tripRow]);
     const insertedTrip = await createTripRecord(tripRow);
     expect(insertedTrip.slug).toBe('spiti');
-    expect(insertedTrip.myMapUrl).toBe(tripRow.myMapUrl);
 
     selectRowsMock.mockReturnValueOnce([tripRow]);
-    updateWhereMock.mockReturnValueOnce([{ ...tripRow, myMapUrl: null }]);
-    const updatedTrip = await updateTripRecord(1, { myMapUrl: null });
-    expect(updatedTrip?.myMapUrl).toBeNull();
+    updateWhereMock.mockReturnValueOnce([{ ...tripRow, title: 'Spiti Updated' }]);
+    const updatedTrip = await updateTripRecord(1, { title: 'Spiti Updated' });
+    expect(updatedTrip?.title).toBe('Spiti Updated');
 
     // Sync pending media in Postgres branch
     selectRowsMock

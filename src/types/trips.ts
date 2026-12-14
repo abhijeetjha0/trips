@@ -63,7 +63,6 @@ export interface TripRecord {
   coverHeight: number;
   accentColor: string;
   isPublished: boolean;
-  myMapUrl?: string | null;
   momentsCount?: number;
   placesCount?: number;
   photosCount?: number;
@@ -119,6 +118,7 @@ export interface AdminOverviewData {
   media: MediaAssetRecord[];
   syncRuns: SyncRunSummary[];
   places: PlaceRecord[];
+  visitedMapUrl?: string | null;
   photoStats: {
     totalPhotos: number;
     totalPhotoBytes: number;

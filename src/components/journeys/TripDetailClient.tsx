@@ -5,15 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import { DatePill, PlaceBadge } from '@/components/ui/Badges';
 import { OptimizedPicture } from '@/components/ui/OptimizedPicture';
 import { TransitionLink } from '@/components/ui/TransitionLink';
-import { normalizeGoogleMyMapsUrl } from '@/lib/maps/mymaps';
 import type { MediaAssetRecord, TripDetail } from '@/types/trips';
-import { GoogleMyMapEmbed } from './GoogleMyMapEmbed';
 
 export function TripDetailClient({ trip }: { trip: TripDetail }) {
   const [activeMedia, setActiveMedia] = useState<MediaAssetRecord | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const parsedMap = normalizeGoogleMyMapsUrl(trip.myMapUrl);
-  const hasMap = parsedMap.ok && Boolean(parsedMap.url);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -134,19 +130,6 @@ export function TripDetailClient({ trip }: { trip: TripDetail }) {
               </div>
             ))}
           </div>
-        </section>
-      ) : null}
-
-      {hasMap ? (
-        <section aria-labelledby="trip-map-heading" className="space-y-3">
-          <h2 id="trip-map-heading" className="section-heading font-bold">
-            Trip Map
-          </h2>
-          <GoogleMyMapEmbed
-            mapUrl={trip.myMapUrl}
-            title={trip.title}
-            accentColor={trip.accentColor}
-          />
         </section>
       ) : null}
 

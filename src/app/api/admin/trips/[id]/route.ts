@@ -2,7 +2,6 @@ import { deleteTripById, updateTripRecord } from '@/db/repository';
 import { jsonError, jsonOk } from '@/lib/api/responses';
 import { isAdminAuthenticated } from '@/lib/auth/admin';
 import { forbiddenCrossOriginResponse, isTrustedMutationRequest } from '@/lib/auth/security';
-import { normalizeGoogleMyMapsUrl } from '@/lib/maps/mymaps';
 
 const MAX_PG_INT = 2_147_483_647;
 
@@ -32,17 +31,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const body = (await request.json().catch(() => null)) as {
     title?: string;
     summary?: string;
-    myMapUrl?: string | null;
   } | null;
 
-  if (
-    !body ||
-    (body.title === undefined && body.summary === undefined && body.myMapUrl === undefined)
-  ) {
+  if (!body || (body.title === undefined && body.summary === undefined)) {
     return jsonError('Provide at least one field to update.', 400);
   }
 
-  const updates: { title?: string; summary?: string; myMapUrl?: string | null } = {};
+  const updates: { title?: string; summary?: string } = {};
 
   if (body.title !== undefined) {
     if (typeof body.title !== 'string' || !body.title.trim()) {
@@ -56,20 +51,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return jsonError('Invalid summary.', 400);
     }
     updates.summary = body.summary.trim().slice(0, 500);
-  }
-
-  if (body.myMapUrl !== undefined) {
-    if (body.myMapUrl === null) {
-      updates.myMapUrl = null;
-    } else if (typeof body.myMapUrl === 'string') {
-      const parsedMap = normalizeGoogleMyMapsUrl(body.myMapUrl);
-      if (!parsedMap.ok) {
-        return jsonError(parsedMap.error, 400);
-      }
-      updates.myMapUrl = parsedMap.url;
-    } else {
-      return jsonError('Invalid Google My Maps URL.', 400);
-    }
   }
 
   const trip = await updateTripRecord(tripId, updates);

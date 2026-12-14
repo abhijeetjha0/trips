@@ -34,6 +34,7 @@ interface JourneyShowcaseClientProps {
   folders?: TripDetail[];
   places: PlaceRecord[];
   initialCalendar: CalendarMonthResponse;
+  visitedMapUrl?: string | null;
 }
 
 export function JourneyShowcaseClient({
@@ -41,6 +42,7 @@ export function JourneyShowcaseClient({
   folders = [],
   places,
   initialCalendar,
+  visitedMapUrl = null,
 }: JourneyShowcaseClientProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -113,6 +115,8 @@ export function JourneyShowcaseClient({
   }, [dateGroups, activeDateGroup]);
 
   const featuredTrip = trips[0] ?? null;
+  const parsedVisitedMap = normalizeGoogleMyMapsUrl(visitedMapUrl);
+  const hasVisitedMap = parsedVisitedMap.ok && Boolean(parsedVisitedMap.url);
 
   return (
     <div className="space-y-10">
@@ -516,18 +520,6 @@ export function JourneyShowcaseClient({
                             <span>
                               {trip.momentsCount ?? 0} moments · {trip.photosCount ?? 0} photos
                             </span>
-                            {(() => {
-                              const parsedMap = normalizeGoogleMyMapsUrl(trip.myMapUrl);
-                              if (!parsedMap.ok || !parsedMap.url) return null;
-                              return (
-                                <span
-                                  className="inline-flex items-center gap-0.5 font-semibold"
-                                  style={{ color: 'var(--accent)' }}
-                                >
-                                  · <MapIcon className="size-3" aria-hidden="true" /> Map
-                                </span>
-                              );
-                            })()}
                           </span>
                           <div className="flex items-center gap-2">
                             {locationLookup.has(trip.slug) ? (
@@ -634,19 +626,6 @@ export function JourneyShowcaseClient({
                     Full Trip Story →
                   </TransitionLink>
                 </div>
-
-                {(() => {
-                  const parsed = normalizeGoogleMyMapsUrl(activeLocation.myMapUrl);
-                  if (!parsed.ok || !parsed.url) return null;
-                  return (
-                    <GoogleMyMapEmbed
-                      mapUrl={parsed.url}
-                      title={activeLocation.title}
-                      accentColor={activeLocation.accentColor}
-                      compact
-                    />
-                  );
-                })()}
 
                 {dateGroups.length === 0 ? (
                   <p className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -784,6 +763,29 @@ export function JourneyShowcaseClient({
               </button>
             ))}
           </div>
+        </section>
+      ) : null}
+
+      {hasVisitedMap ? (
+        <section id="visited-map" aria-labelledby="visited-map-heading" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapIcon className="size-5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              <h2 id="visited-map-heading" className="section-heading font-bold">
+                Places Visited Map
+              </h2>
+            </div>
+            <TransitionLink
+              href="/map"
+              focusTargetId="visited-map-page-heading"
+              className="text-xs font-semibold hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Open full view →
+            </TransitionLink>
+          </div>
+
+          <GoogleMyMapEmbed mapUrl={parsedVisitedMap.url} title="All Places Visited" />
         </section>
       ) : null}
 

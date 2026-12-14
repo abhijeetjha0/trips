@@ -21,6 +21,7 @@ export interface LocalStoreData {
   moments: Array<Omit<MomentRecord, 'media' | 'place'>>;
   mediaAssets: MediaAssetRecord[];
   syncRuns: SyncRunSummary[];
+  visitedMapUrl?: string | null;
 }
 
 function getStorePath(): string {
@@ -41,6 +42,7 @@ export function createInitialLocalStore(): LocalStoreData {
     moments: [],
     mediaAssets: [],
     syncRuns: [],
+    visitedMapUrl: null,
   };
 }
 

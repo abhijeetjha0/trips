@@ -250,32 +250,30 @@ describe('UI components', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close photo preview' }));
   });
 
-  it('renders embedded Google My Maps iframe on TripDetailClient and JourneyShowcaseClient when configured', () => {
+  it('renders global Places Visited Google My Maps separately from Trip Location folders', () => {
     const mapUrl = 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
-    const tripWithMap: TripDetail = {
-      ...sampleLocations[0],
-      myMapUrl: mapUrl,
-    };
 
-    const { unmount } = render(<TripDetailClient trip={tripWithMap} />);
-    expect(screen.getByText('Trip Map')).toBeInTheDocument();
-    expect(screen.getByTitle('South Goa — Google My Maps')).toHaveAttribute('src', mapUrl);
-    expect(screen.getByRole('link', { name: /Open in Google Maps/i })).toHaveAttribute(
-      'href',
-      'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
-    );
+    const { unmount } = render(<TripDetailClient trip={sampleLocations[0]} />);
+    expect(screen.queryByText('Trip Map')).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/Google My Maps/)).not.toBeInTheDocument();
     unmount();
 
     render(
       <JourneyShowcaseClient
-        trips={[{ ...sampleTrips[0], myMapUrl: mapUrl }]}
-        folders={[tripWithMap]}
+        trips={sampleTrips}
+        folders={sampleLocations}
         places={samplePlaces}
         initialCalendar={sampleCalendar}
+        visitedMapUrl={mapUrl}
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Browse Location' }));
-    expect(screen.getByTitle('South Goa — Google My Maps')).toHaveAttribute('src', mapUrl);
+    expect(screen.getByText('Places Visited Map')).toBeInTheDocument();
+    expect(screen.getByTitle('All Places Visited — Google My Maps')).toHaveAttribute('src', mapUrl);
+    expect(screen.getByRole('link', { name: /Open in Google Maps/i })).toHaveAttribute(
+      'href',
+      'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+    );
+    expect(screen.getByRole('link', { name: /Open full view/i })).toHaveAttribute('href', '/map');
   });
 });

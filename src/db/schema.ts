@@ -24,7 +24,6 @@ export const trips = pgTable('trips', {
   coverHeight: integer('cover_height').notNull().default(800),
   accentColor: text('accent_color').notNull().default('#0f766e'),
   isPublished: boolean('is_published').notNull().default(true),
-  myMapUrl: text('my_map_url'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -86,4 +85,10 @@ export const calendarSyncRuns = pgTable('calendar_sync_runs', {
   status: text('status').notNull().default('success'),
   notes: text('notes'),
   ranAt: timestamp('ran_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const siteSettings = pgTable('site_settings', {
+  key: text('key').primaryKey(),
+  value: text('value'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

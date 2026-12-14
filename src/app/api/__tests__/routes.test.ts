@@ -13,11 +13,17 @@ import { GET as getAdminSessionRoute } from '../admin/session/route';
 import { GET as getGoogleAuth } from '../admin/auth/google/route';
 import { GET as getGoogleCallback } from '../admin/auth/google/callback/route';
 import { DELETE as deleteLibrary } from '../admin/library/route';
+import {
+  DELETE as deleteAdminMap,
+  GET as getAdminMap,
+  PUT as putAdminMap,
+} from '../admin/map/route';
 import { DELETE as deleteMedia } from '../admin/media/[id]/route';
 import { DELETE as deleteTrip, PATCH as patchTrip } from '../admin/trips/[id]/route';
 import { GET as getCalendar } from '../calendar/events/route';
 import { POST as postCalendarSync } from '../calendar/sync/route';
 import { GET as getHealth } from '../health/route';
+import { GET as getPublicMap } from '../map/route';
 import { POST as postMediaUpload } from '../media/upload/route';
 import { GET as getTrips, POST as postTrip } from '../trips/route';
 import { GET as getTripDetail } from '../trips/[slug]/route';
@@ -118,34 +124,20 @@ describe('API route handlers', () => {
     );
     expect(badPost.status).toBe(400);
 
-    const badMapPost = await postTrip(
-      new Request('http://localhost/api/trips', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: 'Sikkim Ridge',
-          myMapUrl: 'https://evil.example/map',
-        }),
-      }),
-    );
-    expect(badMapPost.status).toBe(400);
-
     const created = await postTrip(
       new Request('http://localhost/api/trips', {
         method: 'POST',
         body: JSON.stringify({
           title: 'Sikkim Ridge',
           summary: 'Mountain passes',
-          myMapUrl: 'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
         }),
       }),
     );
     expect(created.status).toBe(201);
     const createdBody = (await created.json()) as {
-      trip: { id: number; slug: string; myMapUrl: string | null };
+      trip: { id: number; slug: string; title: string };
     };
-    expect(createdBody.trip.myMapUrl).toBe(
-      'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
-    );
+    expect(createdBody.trip.title).toBe('Sikkim Ridge');
 
     const detail = await getTripDetail(
       new Request(`http://localhost/api/trips/${createdBody.trip.slug}`),
@@ -153,12 +145,12 @@ describe('API route handlers', () => {
     );
     expect(detail.status).toBe(200);
 
-    // PATCH /api/admin/trips/[id] auth, validation, update, and removal
+    // PATCH /api/admin/trips/[id] auth, validation, and update
     mockAuthed = false;
     const unauthPatch = await patchTrip(
       new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ myMapUrl: null }),
+        body: JSON.stringify({ title: 'New Name' }),
       }),
       { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
     );
@@ -168,53 +160,105 @@ describe('API route handlers', () => {
     const outOfRangePatch = await patchTrip(
       new Request('http://localhost/api/admin/trips/999999999999', {
         method: 'PATCH',
-        body: JSON.stringify({ myMapUrl: null }),
+        body: JSON.stringify({ title: 'New Name' }),
       }),
       { params: Promise.resolve({ id: '999999999999' }) },
     );
     expect(outOfRangePatch.status).toBe(400);
 
-    const badPatchUrl = await patchTrip(
-      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ myMapUrl: 'javascript:alert(1)' }),
-      }),
-      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
-    );
-    expect(badPatchUrl.status).toBe(400);
-
-    const okPatchMap = await patchTrip(
+    const okPatchTrip = await patchTrip(
       new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          myMapUrl:
-            '<iframe src="https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F"></iframe>',
+          title: 'Sikkim High Ridge',
+          summary: 'Updated mountain passes',
         }),
       }),
       { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
     );
-    expect(okPatchMap.status).toBe(200);
-    const patchedBody = (await okPatchMap.json()) as { trip: { myMapUrl: string | null } };
-    expect(patchedBody.trip.myMapUrl).toBe(
-      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F',
-    );
-
-    const removePatchMap = await patchTrip(
-      new Request(`http://localhost/api/admin/trips/${createdBody.trip.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ myMapUrl: null }),
-      }),
-      { params: Promise.resolve({ id: String(createdBody.trip.id) }) },
-    );
-    expect(removePatchMap.status).toBe(200);
-    expect(
-      ((await removePatchMap.json()) as { trip: { myMapUrl: string | null } }).trip.myMapUrl,
-    ).toBeNull();
+    expect(okPatchTrip.status).toBe(200);
+    const patchedBody = (await okPatchTrip.json()) as { trip: { title: string } };
+    expect(patchedBody.trip.title).toBe('Sikkim High Ridge');
 
     const missing = await getTripDetail(new Request('http://localhost/api/trips/missing'), {
       params: Promise.resolve({ slug: 'missing' }),
     });
     expect(missing.status).toBe(404);
+  });
+
+  it('serves global Places Visited Map publicly and restricts edits/deletes to authenticated admin', async () => {
+    // Public GET works unauthenticated
+    const initialPublic = await getPublicMap();
+    expect(initialPublic.status).toBe(200);
+    expect(((await initialPublic.json()) as { mapUrl: string | null }).mapUrl).toBeNull();
+
+    // Unauthenticated GET/PUT/DELETE on /api/admin/map fail closed
+    expect((await getAdminMap()).status).toBe(401);
+    const unauthPut = await putAdminMap(
+      new Request('http://localhost/api/admin/map', {
+        method: 'PUT',
+        body: JSON.stringify({
+          mapUrl: 'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+        }),
+      }),
+    );
+    expect(unauthPut.status).toBe(401);
+
+    const unauthDelete = await deleteAdminMap(
+      new Request('http://localhost/api/admin/map', { method: 'DELETE' }),
+    );
+    expect(unauthDelete.status).toBe(401);
+
+    // Cross-origin mutation rejected even when authenticated
+    mockAuthed = true;
+    const crossSitePut = await putAdminMap(
+      new Request('http://localhost/api/admin/map', {
+        method: 'PUT',
+        headers: { 'sec-fetch-site': 'cross-site' },
+        body: JSON.stringify({
+          mapUrl: 'https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345',
+        }),
+      }),
+    );
+    expect(crossSitePut.status).toBe(403);
+
+    // Invalid URL rejected
+    const badUrl = await putAdminMap(
+      new Request('http://localhost/api/admin/map', {
+        method: 'PUT',
+        body: JSON.stringify({ mapUrl: 'https://evil.example/map' }),
+      }),
+    );
+    expect(badUrl.status).toBe(400);
+
+    // Valid iframe embed or viewer link is canonicalized and viewable publicly
+    const saved = await putAdminMap(
+      new Request('http://localhost/api/admin/map', {
+        method: 'PUT',
+        body: JSON.stringify({
+          mapUrl:
+            '<iframe src="https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F"></iframe>',
+        }),
+      }),
+    );
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { mapUrl: string }).mapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F',
+    );
+
+    mockAuthed = false;
+    const publicRead = await getPublicMap();
+    expect(publicRead.status).toBe(200);
+    expect(((await publicRead.json()) as { mapUrl: string }).mapUrl).toBe(
+      'https://www.google.com/maps/d/embed?mid=1ZzYyXxWwVvUuTtSsRrQqPpOoNn_987654&ehbc=2E312F',
+    );
+
+    mockAuthed = true;
+    const cleared = await deleteAdminMap(
+      new Request('http://localhost/api/admin/map', { method: 'DELETE' }),
+    );
+    expect(cleared.status).toBe(200);
+    expect(((await cleared.json()) as { mapUrl: string | null }).mapUrl).toBeNull();
   });
 
   it('handles admin auth GET, POST access key, Google OAuth redirects, DELETE logout, and sync', async () => {
@@ -369,10 +413,13 @@ describe('API route handlers', () => {
     } as unknown as Request);
     expect(uploaded.status).toBe(201);
     const body = (await uploaded.json()) as {
-      asset: { id: number; tripId: number; avifUrl: string };
+      asset: { id: number; tripId: number | null; avifUrl: string };
       photoBytes: number;
     };
     expect(body.photoBytes).toBeLessThanOrEqual(490_000);
+    // Trip Location must never be auto-detected or auto-created from placeLabel/EXIF
+    expect(body.asset.tripId).toBeNull();
+    expect(((await (await getTrips()).json()) as { trips: unknown[] }).trips).toHaveLength(0);
 
     // Delete individual photo via admin endpoint
     const delPhoto = await deleteMedia(
@@ -388,10 +435,40 @@ describe('API route handlers', () => {
       .catch(() => false);
     expect(existsAfter).toBe(false);
 
-    // Delete trip folder & clear library
+    // Explicit tripId assignment + trip folder deletion
+    const createdTripRes = await postTrip(
+      new Request('http://localhost/api/trips', {
+        method: 'POST',
+        body: JSON.stringify({ title: 'Pin Valley Folder' }),
+      }),
+    );
+    const createdTripId = ((await createdTripRes.json()) as { trip: { id: number } }).trip.id;
+
+    const uploadedToTrip = await postMediaUpload({
+      headers: new Headers(),
+      url: 'http://localhost/api/media/upload',
+      formData: async () =>
+        makeForm({
+          file: {
+            name: 'valley-2.png',
+            type: 'image/png',
+            size: pngBuf.byteLength,
+            arrayBuffer: async () =>
+              pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength),
+          },
+          fallbackDate: '2026-10-13',
+          dateMode: 'calendar',
+          tripId: String(createdTripId),
+        }),
+    } as unknown as Request);
+    expect(uploadedToTrip.status).toBe(201);
+    expect(((await uploadedToTrip.json()) as { asset: { tripId: number | null } }).asset.tripId).toBe(
+      createdTripId,
+    );
+
     const delTrip = await deleteTrip(
-      new Request(`http://localhost/api/admin/trips/${body.asset.tripId}`, { method: 'DELETE' }),
-      { params: Promise.resolve({ id: String(body.asset.tripId) }) },
+      new Request(`http://localhost/api/admin/trips/${createdTripId}`, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: String(createdTripId) }) },
     );
     expect(delTrip.status).toBe(200);
 

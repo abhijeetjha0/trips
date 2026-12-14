@@ -1,8 +1,14 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetMemoryLocalStore } from '@/db/local-store';
-import { createMediaAssetRecord, createTripRecord, syncPendingMediaToCalendar } from '@/db/repository';
+import {
+  createMediaAssetRecord,
+  createTripRecord,
+  setVisitedMapUrl,
+  syncPendingMediaToCalendar,
+} from '@/db/repository';
 import AdminPage from '../admin/page';
+import PlacesMapPage from '../map/page';
 import HomePage from '../page';
 import StudioRedirectPage from '../studio/page';
 import TripDetailPage from '../trips/[slug]/page';
@@ -133,5 +139,21 @@ describe('App Router Server Pages', () => {
 
     expect(() => StudioRedirectPage()).toThrow('NEXT_REDIRECT');
     expect(redirectMock).toHaveBeenCalled();
+  });
+
+  it('renders public /map page in empty and populated states without edit controls', async () => {
+    const emptyMapJsx = await PlacesMapPage();
+    const { unmount } = render(emptyMapJsx);
+    expect(screen.getByText('Places Visited Map is not linked yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save/i })).not.toBeInTheDocument();
+    unmount();
+
+    const mapUrl = 'https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz_012345';
+    await setVisitedMapUrl(mapUrl);
+
+    const populatedMapJsx = await PlacesMapPage();
+    render(populatedMapJsx);
+    expect(screen.getByTitle('All Places Visited — Google My Maps')).toHaveAttribute('src', mapUrl);
+    expect(screen.queryByRole('button', { name: /Save/i })).not.toBeInTheDocument();
   });
 });

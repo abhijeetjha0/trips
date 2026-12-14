@@ -5,6 +5,7 @@ export const CACHE_TAGS = {
   calendar: 'calendar',
   places: 'places',
   media: 'media',
+  settings: 'settings',
 } as const;
 
 export function withJourneyCache<Args extends unknown[], Result>(
@@ -15,11 +16,10 @@ export function withJourneyCache<Args extends unknown[], Result>(
   if (process.env.VITEST || process.env.NODE_ENV === 'test') {
     return fn;
   }
-  const cached = unstable_cache(
-    fn as (...args: unknown[]) => Promise<unknown>,
-    keyParts,
-    { revalidate: 300, tags },
-  );
+  const cached = unstable_cache(fn as (...args: unknown[]) => Promise<unknown>, keyParts, {
+    revalidate: 300,
+    tags,
+  });
   return cached as (...args: Args) => Promise<Result>;
 }
 
@@ -32,6 +32,7 @@ export function invalidateJourneyCaches(): void {
     revalidateTag(CACHE_TAGS.calendar, 'max');
     revalidateTag(CACHE_TAGS.places, 'max');
     revalidateTag(CACHE_TAGS.media, 'max');
+    revalidateTag(CACHE_TAGS.settings, 'max');
   } catch {
     // No-op outside Next.js request/runtime context
   }
