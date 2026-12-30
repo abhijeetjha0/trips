@@ -41,7 +41,6 @@ export interface AdminInitialPayload extends Partial<AdminOverviewData> {
   user?: { email: string; name: string; picture?: string | null };
   googleEnabled?: boolean;
   accessKeyEnabled?: boolean;
-  allowedEmail?: string;
   oauthError?: string | null;
 }
 
@@ -468,7 +467,6 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
       authenticated: false,
       googleEnabled: state.googleEnabled,
       accessKeyEnabled: state.accessKeyEnabled,
-      allowedEmail: state.allowedEmail,
     });
     window.dispatchEvent(new CustomEvent('admin-auth-changed', { detail: { source: 'admin' } }));
   };
@@ -776,11 +774,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
           </div>
           <h1 className="section-heading mt-2 font-bold">Sign in to Trip Admin</h1>
           <p className="mt-2 text-sm" style={{ color: 'var(--text-muted)' }}>
-            Access is restricted exclusively to{' '}
-            <strong className="font-semibold">
-              {state.allowedEmail ?? 'abhijeetjha0@gmail.com'}
-            </strong>
-            .
+            Sign in with an authorized account to manage the trip library.
           </p>
 
           {authError ? (
@@ -891,7 +885,7 @@ export function AdminClient({ initial }: { initial: AdminInitialPayload }) {
             style={{ color: 'var(--accent)' }}
           >
             <ShieldCheck className="size-4" aria-hidden="true" />
-            <span>Signed in as {state.user?.email ?? state.allowedEmail}</span>
+            <span>Signed in as {state.user?.email}</span>
           </div>
           <h1 className="section-heading mt-1 font-extrabold">Trip Library Admin</h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>

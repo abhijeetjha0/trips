@@ -121,7 +121,6 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
       authenticated: true,
       googleEnabled: true,
       accessKeyEnabled: true,
-      allowedEmail: 'abhijeetjha0@gmail.com',
       user: { email: 'abhijeetjha0@gmail.com', name: 'Abhijit' },
       trips: [
         {
@@ -185,7 +184,6 @@ describe('AdminClient, SiteHeader, and View Transitions', () => {
           authenticated: false,
           googleEnabled: true,
           accessKeyEnabled: true,
-          allowedEmail: 'abhijeetjha0@gmail.com',
         }}
       />,
     );

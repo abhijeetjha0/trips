@@ -138,7 +138,8 @@ describe('Admin auth, Google OIDC, and security helpers', () => {
     });
     expect(authUrl).toContain('accounts.google.com/o/oauth2/v2/auth');
     expect(authUrl).toContain('code_challenge_method=S256');
-    expect(authUrl).toContain('login_hint=abhijeetjha0%40gmail.com');
+    expect(authUrl).not.toContain('login_hint');
+    expect(authUrl).not.toContain('abhijeetjha0');
 
     // Generate real RSA keypair to verify RS256 JWT validation
     const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });

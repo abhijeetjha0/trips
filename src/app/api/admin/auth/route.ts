@@ -23,7 +23,6 @@ export async function GET() {
   const session = await getAdminSession();
   const googleEnabled = isGoogleOAuthConfigured();
   const accessKeyEnabled = isAccessKeyConfigured();
-  const allowedEmail = getAllowedAdminEmail();
 
   if (!session) {
     return NextResponse.json(
@@ -31,7 +30,6 @@ export async function GET() {
         authenticated: false,
         googleEnabled,
         accessKeyEnabled,
-        allowedEmail,
       },
       {
         status: 200,
@@ -47,7 +45,6 @@ export async function GET() {
       user: { email: session.email, name: session.name, picture: session.picture ?? null },
       googleEnabled,
       accessKeyEnabled,
-      allowedEmail,
       ...overview,
     },
     {

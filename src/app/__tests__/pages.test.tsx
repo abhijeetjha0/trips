@@ -129,7 +129,8 @@ describe('App Router Server Pages', () => {
     const lockedJsx = await AdminPage({ searchParams: Promise.resolve({}) });
     const { unmount } = render(lockedJsx);
     expect(screen.getByText('Sign in to Trip Admin')).toBeInTheDocument();
-    expect(screen.getByText('abhijeetjha0@gmail.com')).toBeInTheDocument();
+    expect(screen.queryByText('abhijeetjha0@gmail.com')).not.toBeInTheDocument();
+    expect(screen.queryByText(/restricted exclusively/i)).not.toBeInTheDocument();
     unmount();
 
     mockAuthed = true;

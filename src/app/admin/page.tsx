@@ -2,7 +2,6 @@ import { AdminClient } from '@/components/admin/AdminClient';
 import { getAdminOverview } from '@/db/repository';
 import {
   getAdminSession,
-  getAllowedAdminEmail,
   isAccessKeyConfigured,
 } from '@/lib/auth/admin';
 import { isGoogleOAuthConfigured } from '@/lib/auth/google';
@@ -18,7 +17,6 @@ export default async function AdminPage({
   const session = await getAdminSession();
   const googleEnabled = isGoogleOAuthConfigured();
   const accessKeyEnabled = isAccessKeyConfigured();
-  const allowedEmail = getAllowedAdminEmail();
 
   if (!session) {
     return (
@@ -27,7 +25,6 @@ export default async function AdminPage({
           authenticated: false,
           googleEnabled,
           accessKeyEnabled,
-          allowedEmail,
           oauthError: resolvedParams?.error ?? null,
         }}
       />
@@ -42,7 +39,6 @@ export default async function AdminPage({
         user: { email: session.email, name: session.name, picture: session.picture ?? null },
         googleEnabled,
         accessKeyEnabled,
-        allowedEmail,
         ...overview,
       }}
     />

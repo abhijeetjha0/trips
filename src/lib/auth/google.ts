@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import {
-  getAllowedAdminEmail,
   getAuthSecret,
   isAllowedAdminEmail,
   isSecureCookieEnv,
@@ -146,7 +145,6 @@ export function buildGoogleAuthorizationUrl(params: {
   url.searchParams.set('code_challenge', params.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('prompt', 'select_account');
-  url.searchParams.set('login_hint', getAllowedAdminEmail());
   return url.toString();
 }
 
